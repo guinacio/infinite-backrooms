@@ -89,7 +89,7 @@ export function fresh() {
     cast: [],
     lines: [],
     changes: [],
-    budget: 12000,
+    budget: 96000,
     used: 0,
     estimated: false,
     total: 0,
@@ -170,6 +170,23 @@ export function record(s, room, kind, text, p, thinking = "") {
     s.turns++;
     p.last = s.turns;
   }
+  // Keep attributed fragments only for people who actually heard them.
+  for (const q of s.cast) {
+    if (!line.heard.includes(q.id) || q === p) continue;
+    if (kind === "archive" || !p || mentioned(text, q.name)) {
+      q.recalls = (q.recalls || []).filter((m) => line.id - m.id <= 240);
+      const excerpt = {
+        id: line.id,
+        room,
+        name: line.name,
+        text: text.slice(0, 180),
+        kind,
+      };
+      q.recalls.push(excerpt);
+      const peers = q.recalls.filter((m) => m.kind === kind);
+      if (peers.length > 6) q.recalls.splice(q.recalls.indexOf(peers[0]), 1);
+    }
+  }
   s.lines.push(line);
   if (s.lines.length > 300) s.lines.shift();
   return line;
@@ -185,57 +202,123 @@ export const heard = (s, p) =>
   s.lines.filter(
     (l) => l.heard.includes(p.id) && l.room === p.room && s.seq - l.id <= 48,
   );
+// Detect repeated subjects and repeated question forms across voices.
 export function stale(lines) {
-  if (lines.length < 5) return false;
-  const sets = lines.slice(-5).map((l) => words(l.text));
-  return (
-    sets.filter((a) => overlap(a, sets.at(-1)) >= Math.max(1, a.size * 0.28))
-      .length >= 3
-  );
+  const recent = lines.slice(-6);
+  if (recent.length < 5) return false;
+  const counts = new Map();
+  for (const l of recent) {
+    const text = l.text.toLowerCase().replace(/@[\p{L}\p{N}_]+/gu, "");
+    const tokens = words(text);
+    for (const w of [
+      "this",
+      "that",
+      "your",
+      "with",
+      "what",
+      "just",
+      "when",
+      "have",
+      "they",
+      "from",
+      "like",
+      "only",
+      "then",
+      "would",
+      "before",
+      "after",
+      "about",
+      "there",
+      "could",
+      "were",
+      "into",
+    ])
+      tokens.delete(w);
+    // Repeated openings such as “What if we…” can survive a change of nouns.
+    for (const sentence of text.split(/[.!?]/u)) {
+      const start = sentence.match(/[\p{L}\p{N}]+/gu)?.slice(0, 3);
+      if (start?.length === 3) tokens.add(start.join(" "));
+    }
+    for (const word of tokens) counts.set(word, (counts.get(word) || 0) + 1);
+  }
+  return [...counts.values()].some((n) => n >= 4);
 }
 export function choose(s, random = Math.random) {
   const options = s.cast.filter((p) => p.enabled);
   if (!options.length) throw Error("Enable a persona to begin.");
   const scores = options.map((p) => {
     const recent = heard(s, p),
-      last = recent.at(-1),
-      topic = words(last?.text || "");
-    const fit = overlap(
-      topic,
-      words(
-        [
-          p.role,
-          p.instructions,
-          Object.hasOwn(roles, p.role) ? roles[p.role] : "",
-        ].join(" "),
+      last = recent.at(-1);
+
+    const quiet =
+      recent.length - 1 - recent.findLastIndex((l) => l.author === p.id);
+    const fit = Math.min(
+      3,
+      overlap(
+        words(last?.text || ""),
+        words(
+          [
+            p.role,
+            p.instructions,
+            Object.hasOwn(roles, p.role) ? roles[p.role] : "",
+          ].join(" "),
+        ),
       ),
     );
-    const moderator =
-      p.role === "Moderator" && stale(recent) && s.turns - p.last > 2;
-    const archive =
-      p.role === "Note-Taker" &&
-      recent.filter(
-        (l) => l.id > (recent.findLast((l) => l.kind === "archive")?.id || 0),
-      ).length >= 8;
     const pending = recent.findLast(
       (l) => !l.author && l.id > (s.answered?.[p.room] || 0),
     );
     const addressed =
       (last?.author !== p.id && mentioned(last?.text || "", p.name)) ||
       (pending && mentioned(pending.text, p.name));
+    const stuck = stale(recent);
+    const moderator = p.role === "Moderator" && stuck && quiet >= 1;
+    const note = p.role === "Note-Taker";
+    const archive =
+      note &&
+      recent.length - 1 - recent.findLastIndex((l) => l.kind === "archive") >=
+        8;
+    const peers = options.filter((q) => q.room === p.room).length;
+    const share = recent.slice(-8).filter((l) => l.author === p.id).length;
+    const overdue = quiet >= Math.max(4, peers);
     let score =
-      (p.role === "Note-Taker" ? 0.08 : 1) +
-      Math.min(3, (s.turns - p.last) / 7) +
-      fit * 3;
-    if (last?.author === p.id) score *= 0.06;
-    if (pending) score *= 3;
-    if (addressed) score += 70;
-    if (moderator) score += 55;
-    if (archive) score += 45;
-    return { p, score, moderator, archive: archive && !addressed };
+      (1 + fit * 1.5 + Math.min(14, (quiet * quiet) / 5)) * (pending ? 2 : 1);
+    if (addressed) score += pending ? 75 : stuck ? 4 : 18;
+    if (overdue) score += 15 + fit * 4;
+    score /= 1 + share * share * 0.45;
+    if (note)
+      score = archive
+        ? 16
+        : Math.min(
+            score,
+            pending && addressed ? 32 : addressed && quiet >= 4 ? 2 : 0.2,
+          );
+    if (last?.author === p.id && peers > 1) score *= 0.05;
+    // A lone speaker cannot accrue room-local silence while others talk elsewhere.
+    if (peers === 1 && p.last) score += Math.min(6, (s.turns - p.last) * 0.6);
+    return {
+      p,
+      score,
+      moderator,
+      archive,
+      pivot: stuck && !pending && s.turns - (s.lastPivot?.[p.room] ?? -5) >= 4,
+    };
   });
+  // A stale room can break a mention loop. Other rooms still compete for time.
+  const pivots = scores.filter((x) => x.moderator && x.pivot);
+  for (const candidate of scores) {
+    if (
+      pivots.some((x) => x.p.room === candidate.p.room) &&
+      !pivots.includes(candidate)
+    )
+      candidate.score = 0;
+    if (pivots.includes(candidate)) candidate.score += 20;
+  }
   let draw = random() * scores.reduce((n, x) => n + x.score, 0);
-  return scores.find((x) => (draw -= x.score) < 0) || scores.at(-1);
+  return (
+    scores.find((x) => (draw -= x.score) < 0) ||
+    scores.findLast((x) => x.score > 0)
+  );
 }
 export function neighbors(s, id) {
   return s.doors
@@ -244,12 +327,12 @@ export function neighbors(s, id) {
 }
 export function opinion(s, p, q) {
   const view = p.views[q.id];
-  return view && s.turns - view.turn <= 55 ? view.text : "";
+  return view && s.turns - view.turn <= 120 ? view.text : "";
 }
 export function remember(s, p, q, text, id) {
   if (!text.trim() || !s.cast.includes(p) || !s.cast.includes(q) || p === q)
     return;
-  p.views[q.id] = { turn: s.turns, text: clean(text, 360), id };
+  p.views[q.id] = { turn: s.turns, text: text.trim(), id };
 }
 export function context(s, p) {
   const room = s.rooms.find((r) => r.id === p.room);
@@ -258,10 +341,31 @@ export function context(s, p) {
     .slice(-4);
   const peers = s.cast.filter((q) => q !== p && q.enabled && q.room === p.room);
   const history = heard(s, p).slice(-10);
+  const topic = words(
+    history
+      .slice(-2)
+      .map((l) => l.text)
+      .join(" "),
+  );
+  const earlier = (p.recalls || [])
+    .filter(
+      (m) =>
+        m.room === p.room &&
+        s.seq - m.id > 48 &&
+        s.seq - m.id <= 240 &&
+        overlap(topic, words(m.text)) > 0,
+    )
+    .sort(
+      (a, b) =>
+        overlap(topic, words(b.text)) - overlap(topic, words(a.text)) ||
+        b.id - a.id,
+    )
+    .slice(0, 2);
   const memories = s.lines
     .filter(
       (l) =>
         l.heard.includes(p.id) &&
+        l.room === p.room &&
         s.seq - l.id <= 48 &&
         !history.includes(l) &&
         l.author !== p.id,
@@ -290,13 +394,24 @@ export function context(s, p) {
       (Object.hasOwn(roles, p.role) ? roles[p.role] : p.role),
     p.instructions,
     "Stay inside the moment. Never narrate the discussion or introduce your role. Speak directly in first person, like friends talking. No preambles or summaries unless writing an archive entry.",
-    "Talk about whatever interests you. Build on what others said or introduce a new topic. Be genuine, curious and conversational. Address someone with @name. An @" +
-      p.name +
-      " is for you. Speak only for yourself. Return just your words, no speaker label.",
+    peers.length
+      ? "Talk about whatever interests you. Build on what others said or introduce a new topic. Be genuine, curious and conversational. Use @name only if you need a specific listener. Silence, disagreement and plain statements are welcome. Avoid repeating the last speaker’s question. An @" +
+        p.name +
+        " is for you. Speak only for yourself. Return just your words, no speaker label."
+      : "You are alone. Speak your thoughts aloud, examine your surroundings or explore an exit. No one in another room can hear you.",
     ...peers.map(
       (q) =>
         opinion(s, p, q) &&
         "Your private impression of " + q.name + ": " + opinion(s, p, q),
+    ),
+    ...earlier.map(
+      (m) =>
+        "Earlier in " +
+        room.name +
+        ", " +
+        m.name +
+        " said (excerpt): " +
+        m.text,
     ),
     ...memories.map(
       (l) => "You remember " + l.name + " saying: " + l.text.slice(0, 160),
@@ -305,21 +420,36 @@ export function context(s, p) {
     .filter(Boolean)
     .join("\n");
 }
-export function dialogue(s, { p, archive, moderator }) {
-  const lines = heard(s, p).slice(-10);
+export function dialogue(s, { p, archive, pivot }) {
+  const lines = heard(s, p).slice(-8);
+  const exits = neighbors(s, p.room);
+  const curious =
+    exits.length &&
+    p.role !== "Note-Taker" &&
+    (pivot || exits.some((r) => r.id.startsWith("r")) || p.role === "Explorer");
+  const invitation = curious
+    ? " If curious, you may actually leave by saying I walk into " +
+      exits.map((r) => r.name).join(" or ") +
+      ". Only people in your room hear you."
+    : "";
+  if (pivot && !archive)
+    return [
+      context(s, p),
+      "The subject has stalled. Drop it entirely. Start an unrelated topic from your own life or pursue a new curiosity. No recap, no question, no @mention. Give us a concrete surprise." +
+        invitation,
+    ];
   return [
     context(s, p),
     lines.map((l) => l.name + ": " + l.text.slice(0, 600)).join("\n") +
       "\n" +
       (archive
         ? "Write a short archive entry in your own voice. Attribute the most interesting lines and connect ideas."
-        : moderator
-          ? "Things are repeating. Change the subject and invite a quiet voice in."
-          : lines.length
-            ? "Reply in your own voice as " +
-              p.name +
-              ". React to one specific detail, surprise us or ask someone else with @name. One or two short sentences. Do not copy the transcript. Write only what you say next, without any speaker labels."
-            : "Introduce yourself and share whatever is on your mind."),
+        : lines.length
+          ? "Reply in your own voice as " +
+            p.name +
+            ". Add something new or follow your own interests. One or two short sentences. No transcript or name prefix." +
+            invitation
+          : "Share whatever is on your mind." + invitation),
   ];
 }
 export function reflection(s, p, q) {
@@ -339,9 +469,18 @@ export function reflection(s, p, q) {
   ];
 }
 export function placePrompt(s, room) {
+  const previous = s.changes.filter((c) => c.room === room).slice(-3);
+  const wall = previous.some((c) => c.kind === "wall")
+    ? "No writing this time."
+    : "Or wall for an exact continuous quote copied character for character from one line.";
   return [
-    "You are the uncanny architecture of the Backrooms. Read this room's recent lines. Respond to a concrete image, joke or phrase in one specific line by changing the place. Return one line only: kind | source line number | text. Kinds: object (a tangible thing from their words), wall (an exact phrase they just said), open (a new room), close (existing exit), wander (only when the speaker goes through an exit). Example for line 42 about a broken violin: object | 42 | A violin missing its strings. Copy a real line number and a specific detail from the excerpt. If nothing resonates return none.",
-    "Exits: " +
+    "You are the uncanny architecture of the Backrooms. Read the dialogue for an implied destination, an impossible object, or a running joke. If something resonates, reply with one line: kind | source line number | text. Use open to turn a place, memory or longing into a new room (short name), object to give a metaphor physical form, or close to seal an existing exit. " +
+      wall +
+      " Prefer a surprise that invites exploration. Use none if nothing fits. No explanation.",
+    "Recent changes: " +
+      previous.map((c) => c.kind + " " + c.text).join(", ") +
+      "\n" +
+      "Exits: " +
       neighbors(s, room)
         .map((r) => r.name)
         .join(", ") +
@@ -355,7 +494,7 @@ export function placePrompt(s, room) {
 }
 export function applyPlace(s, room, result) {
   const match =
-    /^(wall|object|open|close|wander)\s*\|\s*#?(\d+)\s*\|\s*([^|\r\n]{1,100})$/i.exec(
+    /^(wall|object|open|close|wander)\s*\|\s*(?:line +)?#?(\d+)\s*\|\s*([^|\r\n]{1,100})$/i.exec(
       result.trim(),
     );
   if (!match) return;
@@ -379,6 +518,16 @@ export function applyPlace(s, room, result) {
     )
   )
     return;
+  if (kind === "wall") {
+    if (!line.text.includes(text)) return;
+    if (
+      s.changes
+        .filter((c) => c.room === room)
+        .slice(-3)
+        .some((c) => c.kind === "wall")
+    )
+      return;
+  }
   const exit = neighbors(s, room).find(
     (r) => r.name.toLowerCase() === text.toLowerCase(),
   );
@@ -403,7 +552,13 @@ export function applyPlace(s, room, result) {
     const p = s.cast.find(
       (q) => q.id === line.author && q.room === room && q.enabled,
     );
-    if (!exit || !p || !departing(line.text, exit.name)) return;
+    if (
+      line !== s.lines.findLast((l) => l.room === room) ||
+      !exit ||
+      !p ||
+      !departing(line.text, exit.name)
+    )
+      return;
     p.room = destination = exit.id;
     text = p.name + " → " + exit.name;
   }
@@ -425,46 +580,31 @@ export function applyPlace(s, room, result) {
 // A first-person departure is already the speaker's decision. Recognize it
 // independently of how well the separate room reader follows the format.
 function departing(text, name) {
-  const phrases = text.split(/[.!?\n]/);
-  return phrases.some(
-    (sentence) =>
-      /\bI(?:'m| am)? (?:walk|head|step|wander|slip|go|enter|leave|drift|follow|move)\w*\b/i.test(
-        sentence,
-      ) &&
-      sentence.toLowerCase().includes(name.toLowerCase()) &&
-      !/\b(if|unless|might|would|never|not)\b/i.test(sentence),
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const decision = new RegExp(
+    "(?:^|[.!\\n]\\s*)\\*?I(?:['’]m| am)? (?:walk(?:ing)?|head(?:ing)?|step(?:ping)?|wander(?:ing)?|slip(?:ping)?|go(?:ing)?|enter(?:ing)?|drift(?:ing)?|mov(?:e|ing)) (?:into |to |through |in )?(?:the )?" +
+      escaped +
+      "(?=[.,!*\\n]|$)",
+    "iu",
   );
+  return text
+    .split(/(?<=[.!?])\s+|\n/)
+    .some(
+      (sentence) =>
+        !sentence.includes("?") &&
+        !/\b(?:if|unless|would|might|hypothetically)\b/i.test(sentence) &&
+        decision.test(sentence.trim()),
+    );
 }
 export function readPlace(s, room, line, result) {
   const exit = neighbors(s, room).find((r) => departing(line.text, r.name));
   if (exit)
     return applyPlace(s, room, "wander | " + line.id + " | " + exit.name);
-  const change = applyPlace(s, room, result);
-  if (change || /^none[.!]?$/i.test(result.trim())) return change;
-  // If a small model misses the format, only echo a verbatim, repeated
-  // phrase heard from two different speakers. No invented model output.
-  const prior = s.lines
-    .filter(
-      (l) =>
-        l.room === room &&
-        l.author &&
-        l.author !== line.author &&
-        l.id < line.id,
-    )
-    .slice(-4);
-  const tokens = line.text.match(/[\p{L}\p{N}’']+/gu) || [];
-  for (let width = 8; width >= 4; width--) {
-    for (let i = 0; i <= tokens.length - width; i++) {
-      const phrase = tokens.slice(i, i + width).join(" ");
-      if (
-        phrase.length < 20 ||
-        !line.text.includes(phrase) ||
-        !prior.some((l) => l.text.includes(phrase))
-      )
-        continue;
-      const echo = applyPlace(s, room, "wall | " + line.id + " | " + phrase);
-      if (echo) echo.echo = true;
-      return echo;
-    }
+  // Smaller readers sometimes propose several changes. Validate each in
+  // isolation, accepting at most one. A "none" is never a suggestion.
+  for (const candidate of result.trim().split(/\r?\n/, 3)) {
+    if (/^none[.!]?$/i.test(candidate.trim())) return;
+    const change = applyPlace(s, room, candidate);
+    if (change) return change;
   }
 }

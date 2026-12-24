@@ -13,7 +13,7 @@ export async function waitFor(fn, timeout = 15000) {
   }
   throw Error("Timed out waiting for simulation");
 }
-export async function fixture() {
+export async function fixture(mode, delay = 10) {
   const dir = await mkdtemp(join(tmpdir(), "observatory-test-"));
   const ctl = { dir, block: false, cancelled: 0, requests: [], serial: 0 };
   const mock = createServer(async (req, res) => {
@@ -37,7 +37,7 @@ export async function fixture() {
     }
     const id = prompt.split("\n").at(-1).split(" ")[1];
     const text = system.includes("architecture of the Backrooms")
-      ? "wall | " + id + " | Echo " + id
+      ? "object | " + id + " | Echo " + id
       : prompt.includes("private first-person")
         ? name +
           " feels " +
@@ -62,19 +62,27 @@ export async function fixture() {
   const url = (ctl.url = "http://127.0.0.1:" + port);
   let child;
   ctl.start = async () => {
-    child = spawn(process.execPath, ["server.mjs"], {
-      cwd: new URL("..", import.meta.url),
-      env: {
-        ...process.env,
-        OPENAI_API_KEY: "",
-        ANTHROPIC_API_KEY: "",
-        BACKROOMS_DATA: dir,
-        PORT: String(port),
-        TURN_DELAY_MS: "10",
-        OLLAMA_URL: "http://127.0.0.1:" + mock.address().port,
+    child = spawn(
+      process.execPath,
+      mode
+        ? ["--import", "./test/mock-claude.mjs", "server.mjs"]
+        : ["server.mjs"],
+      {
+        cwd: new URL("..", import.meta.url),
+        env: {
+          ...process.env,
+          MOCK_MODE: mode,
+          SIDE_TIMEOUT_MS: mode === "timeout" ? "50" : "30000",
+          OPENAI_API_KEY: "",
+          ANTHROPIC_API_KEY: "",
+          BACKROOMS_DATA: dir,
+          PORT: String(port),
+          TURN_DELAY_MS: String(delay),
+          OLLAMA_URL: "http://127.0.0.1:" + mock.address().port,
+        },
+        stdio: ["ignore", "pipe", "inherit"],
       },
-      stdio: ["ignore", "pipe", "inherit"],
-    });
+    );
     await once(child.stdout, "data");
   };
   ctl.stop = async () => {

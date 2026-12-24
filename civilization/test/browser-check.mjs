@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fixture, waitFor } from "./fixture.mjs";
 const { chromium } = createRequire(import.meta.url)("playwright");
-const f = await fixture(),
+const f = await fixture(undefined, 250),
   browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
     headless: true,
@@ -13,7 +13,7 @@ try {
   });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  page.setDefaultTimeout(6000);
+  page.setDefaultTimeout(15000);
   await page.goto(f.url);
   await page.waitForSelector("[data-person]");
   await page.click("#settings");
@@ -62,6 +62,50 @@ try {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
+  const claude = await fixture("partial", 100);
+  try {
+    await claude.post("config", {
+      provider: "anthropic",
+      apiKey: "mock-only",
+      model: "claude-haiku-5-5",
+      applyAll: true,
+    });
+    for (const viewport of [
+      { width: 1440, height: 920 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await page.goto(claude.url);
+      await page.waitForSelector("#run-info");
+      assert.match(await page.textContent("#run-info"), /charges/);
+      await page.click("#tokens");
+      await page.fill("#budget", "5500");
+      await page.click("#save");
+      assert.match(await page.textContent("#run-info"), /5,500/);
+      await page.click("#run");
+      await waitFor(async () => {
+        const s = await claude.state();
+        return !s.running && !s.busy && s.diagnostics.length > 0;
+      });
+      await page.click("#diagnostics");
+      await page
+        .getByText(/Room reader/)
+        .first()
+        .waitFor();
+      assert.match(await page.textContent("#fields"), /max_tokens/);
+      await page.click("#close");
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      assert.ok(
+        await page.locator("#feed").evaluate((x) => x.clientHeight > 100),
+      );
+    }
+  } finally {
+    await claude.close();
+  }
   assert.deepEqual(errors, []);
   console.log(
     "Browser passed: provider switching, model discovery, cast, stream, pause, source jump, inert text, mobile rooms and memories.",

@@ -637,3 +637,23 @@ dialog .row select {
     min-width: 61px;
   }
 }
+
+#run-info,
+#diagnostics {
+  padding: 8px 4%;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--dim);
+  background: var(--panel);
+  text-align: left;
+}
+#diagnostics {
+  color: var(--gold);
+  cursor: pointer;
+}
+#diagnostics:hover {
+  text-decoration: underline;
+}

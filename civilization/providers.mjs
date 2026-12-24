@@ -153,6 +153,7 @@ export async function stream(
   limit,
   signal,
   emit,
+  background = false,
 ) {
   const local = config.provider === "ollama",
     claude = config.provider === "anthropic",
@@ -163,12 +164,18 @@ export async function stream(
     messages: [{ role: "user", content: prompt }],
   };
   if (claude) {
+    if (background) body.thinking = { type: "disabled" };
     body.system = system;
     body.max_tokens = limit;
   } else {
     body.messages.unshift({ role: "system", content: system });
-    if (local) body.options = { num_predict: limit };
-    else {
+    if (local) {
+      body.options = { num_predict: limit };
+      if (background)
+        body.think = /^gpt-oss(?:[:.-]|$)/i.test(model) ? "low" : false;
+    } else {
+      if (background && openai && /^(gpt-5|o[134])(?:[.-]|$)/.test(model))
+        body.reasoning_effort = "low";
       body[openai ? "max_completion_tokens" : "max_tokens"] = limit;
       if (openai || config.provider === "custom")
         body.stream_options = { include_usage: true };
@@ -185,6 +192,8 @@ export async function stream(
     thinking = "",
     input = 0,
     output = 0,
+    finish = "",
+    total = 0,
     done = false;
   function consume(row) {
     row = row.trim();
@@ -203,6 +212,7 @@ export async function stream(
       thought = j.message?.thinking;
       if (j.done) {
         done = true;
+        finish = j.done_reason;
         input = j.prompt_eval_count;
         output = j.eval_count;
       }
@@ -214,16 +224,21 @@ export async function stream(
           (u.cache_read_input_tokens || 0) +
           (u.cache_creation_input_tokens || 0);
       }
-      if (j.type === "message_delta") output = j.usage?.output_tokens;
+      if (j.type === "message_delta") {
+        finish = j.delta?.stop_reason ?? finish;
+        output = j.usage?.output_tokens ?? output;
+      }
       if (j.type === "message_stop") done = true;
       if (j.type === "content_block_delta") {
         if (j.delta?.type === "text_delta") piece = j.delta.text;
         if (j.delta?.type === "thinking_delta") thought = j.delta.thinking;
       }
     } else {
+      finish = j.choices?.[0]?.finish_reason ?? finish;
       piece = delta?.content;
       if (config.provider === "custom") thought = delta?.reasoning_content;
       if (j.usage) {
+        total = j.usage.total_tokens;
         input = j.usage.prompt_tokens;
         output = j.usage.completion_tokens;
       }
@@ -243,14 +258,44 @@ export async function stream(
     if (done) break;
   }
   if (pending && !done) consume(pending);
-  if (!done || !text.trim())
-    throw Error("Model stream ended without a complete reply.");
+  // Completion/output counts already include reasoning. Never add the
+  // reasoning breakdown on top of the provider total.
   const usage =
-    Number.isSafeInteger(input) &&
-    input > 0 &&
-    Number.isSafeInteger(output) &&
-    output > 0
-      ? input + output
-      : null;
+    Number.isSafeInteger(total) && total > 0
+      ? total
+      : Number.isSafeInteger(input) &&
+          input > 0 &&
+          Number.isSafeInteger(output) &&
+          output >= 0
+        ? input + output
+        : null;
+  let failure;
+  if (!done) failure = "Provider stream interrupted before completion.";
+  else if (!finish && Number.isSafeInteger(output) && output >= limit)
+    failure =
+      "Output limit reached without a finish reason. Incomplete text discarded.";
+  else if (finish && !["stop", "end_turn", "stop_sequence"].includes(finish))
+    failure = [
+      "length",
+      "max_tokens",
+      "model_context_window_exceeded",
+    ].includes(finish)
+      ? "Output limit reached (" + finish + "). Incomplete text discarded."
+      : "Provider stopped generation (" +
+        ([
+          "refusal",
+          "content_filter",
+          "tool_calls",
+          "tool_use",
+          "pause_turn",
+        ].includes(finish)
+          ? finish
+          : "unexpected finish") +
+        ").";
+  else if (!text.trim())
+    failure = thinking.trim()
+      ? "Provider returned thinking only."
+      : "Provider returned empty text.";
+  if (failure) throw Object.assign(Error(failure), { usage });
   return { text: text.trim(), thinking: thinking.trim(), usage };
 }
