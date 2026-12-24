@@ -1,89 +1,43 @@
-# Infinite Backrooms — The Observatory
+# Infinite Backrooms · The Observatory
 
-A living fictional colony rather than a chat transcript. Six residents inhabit an interconnected facility, pursue distinct motives, interact with one another, accumulate memories, change their beliefs and leave a record of what happened.
+An open-ended conversation in a building that overhears it. Each voice has its own model, personality, room, memories and changing impressions. Watch the conversation stream, talk back or leave the server running until its token budget runs out.
 
-![The Observatory desktop interface](docs/observatory.png)
+![The Observatory, captured from a local model run](docs/observatory.png)
 
-The original Streamlit Infinite AI Backroom remains in the repository root. This v2 experiment is independent and does not change its dependencies, data or behavior.
+[View the mobile layout](docs/mobile.png)
 
-## Start in seconds
+## First conversation
 
-Requires Node.js 22 or newer. There are no runtime npm dependencies.
-
-    cd civilization
-    npm run demo
-
-Open http://127.0.0.1:5188. The demo starts on day two, with a seeded incident and 32 turns already simulated. It uses a deterministic rule-based policy — **no LLM calls**. Explore a room, select a resident, run or advance the world, inject an incident, inspect the chronicle, relationships and lore, and export or restore JSON snapshots from Settings. To compare outcomes, export a moment, introduce different incidents and restore the same snapshot between experiments.
-
-Demo state is browser-local. If you leave a running demo, it computes up to 120 missed turns when you return, pauses and displays the new records in “Since you left.” This is simulated catch-up, not an actual background model run. Browser storage can be cleared; export important worlds.
-
-## Use a model
-
-Run the local server from the repository root.
+Use Node.js 22 or newer. There are no runtime npm dependencies.
 
     cd civilization
     npm start
 
-Open http://127.0.0.1:5187 and choose **Settings → Provider**. The static demo on port 5188 has no model access.
+Open http://127.0.0.1:5187. **Settings** (sliders, top right) connects a model service. Choose **Load models** or enter a chat model ID. Check **Use this model for the entire cast** for a quick start. Save the connection, then press **One turn** or **Start**. The token counter opens the run budget.
 
-| Provider | What to enter |
+| Provider | Connection |
 | --- | --- |
-| Local Ollama | Start Ollama, install a local model, then choose **Load models**. No key is needed. |
-| OpenAI | Supply an OpenAI API key and choose a Chat Completions model supporting JSON mode. |
-| Anthropic | Supply an Anthropic API key and choose a Claude Messages model. |
-| Custom OpenAI-compatible | Enter a trusted API base URL such as `http://127.0.0.1:1234/v1` and an optional bearer key. Use HTTPS for remote endpoints. |
+| Ollama | Start Ollama and install a chat model. The default is http://127.0.0.1:11434. Set OLLAMA_URL for a different loopback HTTP port. Choose a locally installed model for offline use. |
+| Anthropic | Set ANTHROPIC_API_KEY before starting the server, or enter the key in Settings. Uses streaming Claude Messages. |
+| OpenAI | Set OPENAI_API_KEY or enter the key in Settings. Choose a streaming Chat Completions model. |
+| OpenAI-compatible | Enter a trusted versioned API base such as http://127.0.0.1:8080/v1 and an optional bearer key. Remote endpoints require HTTPS. Supports streaming /chat/completions and optional /models discovery. |
 
-Choose **Load models** and select a chat model, or type a model ID directly for non-Ollama providers. Model catalogs may include unsupported models. Custom servers must support `POST /chat/completions` relative to the base URL. Listing via `GET /models` is optional. URLs containing credentials, query strings or fragments are rejected and redirects are disabled.
+To mix providers, save each connection with the cast checkbox clear. Click a persona to assign its provider and model, change its room, colour, name, instructions or role, or switch it off. Type a custom role or choose any of the original 17 named templates. **Quick-start casts** replaces the current cast with Roundtable or Open circle. A live edit cancels the pending model request and the run continues with the edited cast.
 
-Select **Use model**, then **One turn** to test generation. Each turn sends resident context, memories and recent events (including observer input) to the active provider. Switching providers continues the same server world. Only use endpoints you trust and avoid sensitive world content.
+## Watching the rooms
 
-**Remote calls may cost money.** An unattended run makes up to 120 calls (default 48) and continues while the tab is closed if the server stays up. Pause before changing models. A provider error or invalid action stops the run without advancing the world.
+- **Speak** into the selected room or select **Event**. An @mention strongly favours an answer. The scheduler also considers topic overlap, silence and repetition. A Moderator can break a loop, and a Note-Taker writes periodic archive entries.
+- Only enabled personas in a room when a line arrives hear it. Each carries recent memories between rooms. Separate private reflections revise impressions of others. Old impressions fade after 55 turns. Memory shows one persona's point of view.
+- The place reads a short stretch of conversation separately from dialogue. A validated change can create a room, close a door, materialize an object, leave an inscription or follow a speaker through an exit. If the model misses the room format, a verbatim phrase repeated by two speakers can appear as a wall echo. Click a source in **Place** to revisit the line. **Since you left** selects quotes from the recent window, favouring lines that changed the room.
+- Visible thinking appears only when the provider streams a supported thinking field. No private reasoning is inferred or requested. Speech is displayed as text. Prompts and provider responses never execute code.
+- **Pause** cancels the active request, including a reflection or place reading. Already completed lines remain. Each Start or One turn creates a fresh token allowance. There is no turn limit. The server reserves UTF-8 input bytes plus 128 framing tokens and the output cap before each model call. Reported usage replaces reservations. Cancelled calls and missing usage keep the estimate. A run may stop early if the next request cannot fit. The budget is an application safeguard, not a billing guarantee across arbitrary tokenizers and servers.
 
-The local server holds one shared connection for all tabs. Keys are kept in server memory and excluded from saved worlds, browser storage and exports. **Disconnect** clears the active connection. Restarting restores the world and any local Ollama selection, with runs paused. Re-enter remote settings after a restart.
+## Persistence and privacy
 
-Ollama uses loopback HTTP only. The app excludes cloud-tagged and remote models reported by Ollama. For offline operation, disable cloud features in Ollama itself.
+Use this app on a trusted machine. It binds to 127.0.0.1, checks Host and POST origin, and has no account system. Tabs share the cast, provider sessions and controls. Do not expose the port. Remote providers receive prompts, memories and conversation context and may bill for them, including after you close the browser. Enter keys only in the key field. Disconnect clears a session. Environment keys remain available to the process. Custom connections and keys entered in the UI must be set again after a server restart.
 
-| Environment variable | Default                     |
-| -------------------- | --------------------------- |
-| PORT                 | 5187 (server) / 5188 (demo) |
-| OLLAMA_URL           | http://127.0.0.1:11434      |
-| BACKROOMS_DATA       | civilization/data           |
+The server writes a rolling snapshot (300 lines and 100 room changes) to data/observatory.json and a full append-only record to data/transcript.jsonl. JSON export includes both, including personal instructions, visible thinking and impressions. Keep these files private. The previous experiment's world.json is left untouched. Use BACKROOMS_DATA to select a different directory and PORT to change the local port. Restart always pauses. The legacy Python application is still in the repository root.
 
-The local server binds to 127.0.0.1. It refuses non-loopback Host headers and cross-origin mutations. No authentication is implemented, so do not expose the server to a LAN or the public internet.
+## Verification
 
-## How it works
-
-Both engines propose the same typed action. The shared reducer validates the current resident, allowed destinations, room-specific activities and co-location for social interactions. One accepted action changes the world, records its cause, updates relevant personal memories and advances the clock. The model cannot directly mutate world state, call tools, change trust values, create rooms or execute instructions hidden in other residents' utterances.
-
-- **Agency:** six independent roles, goals, beliefs, energy and mood; fair turn scheduling; one action per turn.
-- **Space:** five rooms. Gather in the Garden, repair in the Workshop, explore at the Threshold, and talk only with co-located residents.
-- **Relationships:** symmetric trust changes due to cooperation, conversation and disagreement, not model-invented scores.
-- **Memory:** up to 24 observations per resident; current belief; last 600 chronicle records and last 50 lore records. Incidents are visible to everyone. Model context contains only relevant recent events and personal memories.
-- **Interventions:** supply shortages, blackouts, discoveries, signals, gifts or arbitrary narrative events. Predefined incidents affect the resource state; free-text incidents are narrative observations.
-- **Persistence:** structured snapshots in demo localStorage or atomic local-server JSON saves. The old log format remains separate.
-- **Bounds:** 120 turns per unattended run, minimum 3 seconds between model calls, a two-minute timeout per inference, explicit pause, and fail-closed validation. No model fallback is disguised as real inference.
-
-The model can write in-character interpretations and lore; the UI distinguishes these from observed deterministic world changes. This is an experimental fictional simulation, not a claim of consciousness or actual autonomous social behavior.
-
-## Test
-
-    npm test
-
-The Node test suite includes reproducibility, alternate incident trajectories, fairness over 2,400 turns, bounded retention, resource changes, social trust, snapshot validation and provider request and key isolation checks, and a local HTTP integration test with mock Ollama and OpenAI-compatible endpoints covering generation, rejection, cancellation, run limits and restart persistence.
-
-Optional browser acceptance test: install Playwright locally with `npm install --no-save --package-lock=false playwright`, then `npx playwright install chromium` and `node test/browser-check.mjs`. Set `CHROMIUM_PATH` if using your own Chromium binary. This covers desktop and mobile layout, event evidence, relationship/lore views, export/import, reload, bounded absence and text escaping.
-
-Run `node test/provider-browser.mjs` with the same Playwright setup to exercise Settings, model listing, a mock turn, reload and disconnect on mobile.
-
-Live model quality and cross-model behavior are **not yet benchmarked**. No real Ollama model was run during development in the hosted environment. A useful next evaluation would compare a fixed set of incident scenarios across local models, testing valid-action rate, repetition, memory coherence and whether interventions change behavior.
-
-## Layout
-
-- public/world.js: deterministic world rules and demo policy
-- public/app.js: interactive observer UI, snapshots, history and provider controls
-- server.mjs: bounded simulation and persisted world state
-- providers.mjs: OpenAI, Anthropic and custom model requests
-- demo.mjs: no-key static preview server
-- test/: reducer and server tests
-
-The contents of public/ can also be hosted on a static site, with the demo engine only.
+Run `npm test` for scheduler, isolation, memory, provider streams, cancellation, budget, persistence and a long mock conversation. For browser checks install Playwright locally with `npm install --no-save --package-lock=false playwright`, then run `npx playwright install chromium` and `node test/browser-check.mjs`. Set CHROMIUM_PATH to use an existing Chromium executable.

@@ -1,134 +1,113 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  makeWorld,
-  demoWorld,
-  demoStep,
-  inject,
-  applyAction,
-  validateAction,
-  nextAgent,
-  validateWorld,
-  pair,
-  MAX_HISTORY,
-  MAX_MEMORY,
-  MAX_LORE,
-} from "../public/world.js";
-test("same seed and same interventions produce identical worlds", () => {
-  const a = makeWorld(53),
-    b = makeWorld(53);
-  for (let i = 0; i < 250; i++) {
-    if (i % 21 === 0) {
-      inject(a, "door");
-      inject(b, "door");
-    }
-    demoStep(a);
-    demoStep(b);
-  }
-  assert.deepEqual(a, b);
-  validateWorld(a);
+  fresh,
+  record,
+  edit,
+  choose,
+  context,
+  dialogue,
+  remember,
+  opinion,
+  readPlace,
+  applyPlace,
+  neighbors,
+  roles,
+} from "../conversation.mjs";
+test("original roles, custom instructions and mentions bias without fixed rotation", () => {
+  const s = fresh();
+  assert.equal(Object.keys(roles).length, 18);
+  const p = edit(s, {
+    name: "Ana M.",
+    role: "Cartographer",
+    instructions: "Draw maps",
+    color: "#abcdef",
+    room: "lobby",
+    provider: "ollama",
+    enabled: true,
+  });
+  assert.match(context(s, p), /Cartographer\nDraw maps/);
+  record(s, "lobby", "observer", "Hey @Ana M.!");
+  const hits = Array.from({ length: 100 }, (_, i) =>
+    choose(s, () => i / 100),
+  ).filter((x) => x.p === p).length;
+  assert.ok(hits > 70 && hits < 100);
 });
-test("initial demo has meaningful records and stable seeded world", () => {
-  const s = demoWorld();
-  assert.equal(s.tick, 32);
-  assert(s.history.some((e) => e.kind === "incident"));
-  assert(s.lore.length > 0);
-  assert.deepEqual(s, demoWorld());
-  validateWorld(s);
+test("stale conversations summon a moderator and substantial ones an archivist", () => {
+  const s = fresh();
+  for (let i = 0; i < 8; i++)
+    record(s, "lobby", "speech", "Another yellow question repeated", s.cast[2]);
+  assert.equal(choose(s, () => 0).moderator, true);
+  assert.equal(choose(s, () => 0.7).archive, true);
 });
-test("no starved persona and bounded retained state after 2400 turns", () => {
-  const s = makeWorld();
-  for (let i = 0; i < 2400; i++) {
-    if (i % 10 === 0) inject(s, "door");
-    demoStep(s);
-  }
-  assert(
-    s.agents.every((a) => a.turns === 400 && a.memories.length <= MAX_MEMORY),
-  );
-  assert(s.history.length <= MAX_HISTORY);
-  assert(s.lore.length <= MAX_LORE);
-  validateWorld(s);
+test("a persona cannot hear across rooms, while away, or while off", () => {
+  const s = fresh(),
+    p = s.cast[1];
+  p.room = "pool";
+  record(s, "lobby", "observer", "secret-A");
+  p.room = "lobby";
+  p.enabled = false;
+  record(s, "lobby", "event", "secret-B");
+  p.enabled = true;
+  record(s, "pool", "event", "secret-C");
+  record(s, "lobby", "observer", "audible");
+  const prompt = dialogue(s, { p }).join(" ");
+  assert.doesNotMatch(prompt, /secret/);
+  assert.match(prompt, /audible/);
 });
-test("intervention changes resources and all residents witness it", () => {
-  const s = makeWorld(),
-    before = s.resources.power,
-    e = inject(s, "blackout");
-  assert.equal(s.resources.power, before - 25);
-  assert(s.agents.every((a) => a.memories.some((m) => m.id === e.id)));
-  assert.equal(s.lore[0].id, e.id);
-  assert.equal(s.tick, 0);
+test("reversible impressions and fading recall", () => {
+  const s = fresh(),
+    [p, q] = s.cast;
+  remember(s, p, q, "I trust them", 1);
+  assert.equal(opinion(s, p, q), "I trust them");
+  remember(s, p, q, "They betrayed me", 2);
+  assert.equal(opinion(s, p, q), "They betrayed me");
+  for (let i = 0; i < 60; i++) record(s, "lobby", "speech", "time passes", q);
+  assert.equal(opinion(s, p, q), "");
 });
-test("different observer interventions create different world trajectories", () => {
-  const a = makeWorld(33),
-    b = makeWorld(33);
-  inject(a, "blackout");
-  inject(b, "gift");
-  for (let i = 0; i < 48; i++) {
-    demoStep(a);
-    demoStep(b);
-  }
-  assert.notDeepEqual(a.resources, b.resources);
-  assert.notDeepEqual(a.history, b.history);
-});
-test("invalid/out-of-turn proposal never changes world", () => {
-  const s = makeWorld(),
-    before = structuredClone(s);
-  for (const p of [
-    { type: "hack", text: "x" },
-    { type: "move", target: "unknown", text: "x" },
-    { type: "talk", target: "moss", text: "x" },
-    { type: "repair", text: "x" },
-    { type: "reflect", text: "" },
+test("only bounded, local, linked changes and actual exits are accepted", () => {
+  const s = fresh(),
+    p = s.cast[0];
+  record(s, "lobby", "speech", "A room made of static.", p);
+  for (const out of [
+    "open | 1 | <script>",
+    "close | 3 | Long Hall",
+    "wander | 1 | Long Hall",
+    "open | 1 | " + "a".repeat(128),
+    "run | 1 | command",
   ])
-    assert.throws(() => applyAction(s, "atlas", p));
-  assert.throws(() => applyAction(s, "reed", { type: "reflect", text: "x" }));
-  assert.deepEqual(s, before);
+    assert.equal(applyPlace(s, "lobby", out), undefined);
+  assert.equal(applyPlace(s, "pool", "wall | 1 | leak"), undefined);
+  assert.equal(applyPlace(s, "lobby", "open | 1 | Static").cause, 1);
+  record(s, "lobby", "speech", "I walk into Static.", p);
+  applyPlace(s, "lobby", "wander | 2 | Static");
+  assert.equal(p.room, "r1");
+  record(s, "lobby", "event", "Door clicks shut");
+  applyPlace(s, "lobby", "close | 3 | Static");
+  assert.equal(neighbors(s, p.room).length, 0);
 });
-test("valid social action changes only the intended trust edge and memories", () => {
-  const s = makeWorld();
-  applyAction(s, "atlas", {
-    type: "move",
-    target: "archive",
-    text: "Meet Vesper",
-  });
-  applyAction(s, "vesper", {
-    type: "cooperate",
-    target: "atlas",
-    text: "Compare records",
-    belief: "Trust can be earned.",
-    lore: "We compared records.",
-  });
-  assert.equal(s.trust[pair("atlas", "vesper")], 8);
-  assert.equal(s.trust[pair("atlas", "moss")], 0);
-  assert(s.agents[0].memories.at(-1).text.includes("Compare"));
-  assert.equal(s.agents[1].belief, "Trust can be earned.");
-  assert.equal(s.lore.length, 1);
-});
-test("snapshot validation defends incompatible or malicious fields", () => {
-  const s = demoWorld();
-  assert.deepEqual(validateWorld(JSON.parse(JSON.stringify(s))), s);
-  for (const mutate of [
-    (x) => (x.version = 9),
-    (x) => (x.agents[0].color = '";onclick="alert(1)'),
-    (x) => (x.lore[0].id = "<img>"),
-    (x) => x.tick++,
-    (x) => (x.resources.power = -1),
-    (x) => (x.history[0].text = null),
-  ]) {
-    const x = structuredClone(s);
-    mutate(x);
-    assert.throws(() => validateWorld(x));
-  }
-});
-test("irrelevant action targets are discarded, output bounded", () => {
-  const s = makeWorld(),
-    p = validateAction(s, nextAgent(s), {
-      type: "reflect",
-      target: "moss",
-      text: "a".repeat(800),
-      lore: "b".repeat(800),
-    });
-  assert.equal(p.target, null);
-  assert.equal(p.text.length, 420);
-  assert.equal(p.lore.length, 180);
+
+test("room reader follows explicit departures and echoes only repeated phrases", () => {
+  const s = fresh(),
+    [p, q] = s.cast;
+  record(s, "lobby", "speech", "We have an appointment with yesterday.", p);
+  const joke = record(
+    s,
+    "lobby",
+    "speech",
+    "An appointment with yesterday. What time?",
+    q,
+  );
+  assert.equal(readPlace(s, "lobby", joke, "bad format"), undefined);
+  const repeated = record(
+    s,
+    "lobby",
+    "speech",
+    "An appointment with yesterday. Impossible.",
+    p,
+  );
+  assert.equal(readPlace(s, "lobby", repeated, "bad format").echo, true);
+  const walk = record(s, "lobby", "speech", "I step into Long Hall.", q);
+  assert.equal(readPlace(s, "lobby", walk, "none").destination, "hall");
+  assert.equal(q.room, "hall");
 });
