@@ -584,7 +584,7 @@ export function validateWorld(s) {
   if (
     !s ||
     s.version !== VERSION ||
-    !["demo", "ollama"].includes(s.mode) ||
+    !["demo", "ollama", "server"].includes(s.mode) ||
     !Number.isSafeInteger(s.tick) ||
     s.tick < 0 ||
     !Number.isSafeInteger(s.serial) ||
