@@ -274,20 +274,62 @@
         </div>
         <div class="settings-card">
           <h3>Simulation engine</h3>
-          <p>
-            The browser demo uses a seeded, rule-based policy. No language
-            models, no API keys. Local Ollama mode lets models choose actions
-            within the same world rules.
-          </p>
+          <p>The demo runs in your browser without an API key.</p>
           <button id="demo-mode" type="button" class="secondary">
-            Switch to demo</button
-          ><button id="local-mode" type="button" class="primary">
-            Connect local Ollama
+            Switch to demo
           </button>
-          <div id="model-config" hidden>
-            <label for="model-select">Installed Ollama model</label
-            ><select id="model-select"></select
-            ><label for="run-budget"
+          <fieldset id="model-config" hidden>
+            <legend>Model connection</legend>
+            <label for="provider">Provider</label>
+            <select id="provider">
+              <option value="ollama">Local Ollama</option>
+              <option value="openai">OpenAI</option>
+              <option value="anthropic">Anthropic</option>
+              <option value="custom">Custom OpenAI-compatible</option>
+            </select>
+            <div id="endpoint-group" hidden>
+              <label for="base-url">API base URL including version path</label>
+              <input
+                id="base-url"
+                type="url"
+                placeholder="https://example.com/v1"
+                autocomplete="off"
+              />
+              <p>
+                Use a trusted endpoint. It receives your key and world context.
+                HTTP is allowed only on localhost.
+              </p>
+            </div>
+            <div id="key-group" hidden>
+              <label id="key-label" for="api-key">API key</label>
+              <input
+                id="api-key"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <p>
+                Keys stay in local server memory until disconnected or
+                restarted. Each turn sends colony context to the provider and
+                may incur charges, even after closing this tab.
+              </p>
+            </div>
+            <button type="button" id="load-models" class="secondary">
+              Load models
+            </button>
+            <select
+              id="model-select"
+              aria-label="Available models"
+              hidden
+            ></select>
+            <label for="model-id">Model ID</label>
+            <input
+              id="model-id"
+              autocomplete="off"
+              spellcheck="false"
+              maxlength="256"
+            />
+            <label for="run-budget"
               >Maximum turns per unattended run (1–120)</label
             ><input
               type="number"
@@ -298,7 +340,10 @@
             /><button id="configure-model" type="button" class="primary">
               Use model
             </button>
-          </div>
+            <button id="disconnect" type="button" class="secondary" hidden>
+              Disconnect
+            </button>
+          </fieldset>
           <p id="settings-status" role="status"></p>
         </div>
         <div class="settings-card">

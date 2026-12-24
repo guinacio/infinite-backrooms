@@ -186,13 +186,24 @@ function filteredHistory() {
           : !["incident", "talk", "cooperate", "disagree"].includes(e.kind)),
   );
 }
+const providerNames = {
+  ollama: "Local Ollama",
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+  custom: "OpenAI-compatible",
+};
 function render() {
   const a = nextAgent(state),
     sum = worldSummary(state),
     running = mode === "demo" ? playing : !!local?.run?.running,
-    busy = mode === "ollama" && !!local?.run?.busy;
+    busy = mode === "server" && !!local?.run?.busy;
   $("mode-badge").innerHTML =
-    "<i></i> " + (mode === "demo" ? "DEMO SIMULATION" : "LOCAL OLLAMA");
+    "<i></i> " +
+    (mode === "demo"
+      ? "DEMO SIMULATION"
+      : local.model
+        ? providerNames[local.provider].toUpperCase()
+        : "DISCONNECTED");
   $("clock").innerHTML =
     "DAY " +
     String(dayOf(state.tick)).padStart(2, "0") +
@@ -202,7 +213,7 @@ function render() {
   $("turn-count").textContent =
     state.tick +
     " recorded turns" +
-    (mode === "ollama" && running
+    (mode === "server" && running
       ? " · " + local.run.remaining + " remaining"
       : "");
   $("run-state").textContent = busy
@@ -341,24 +352,25 @@ function render() {
     ? "Ⅱ <span>Pause world</span>"
     : "▶ <span>Run world</span>";
   $("play").disabled =
-    loading || (mode === "ollama" && (!local?.model || (!running && busy)));
+    loading || (mode === "server" && (!local?.model || (!running && busy)));
   $("step").disabled =
-    loading || running || busy || (mode === "ollama" && !local?.model);
-  $("intervene").disabled = loading || (mode === "ollama" && (running || busy));
-  $("speed").disabled = mode === "ollama";
+    loading || running || busy || (mode === "server" && !local?.model);
+  $("intervene").disabled = loading || (mode === "server" && (running || busy));
+  $("speed").disabled = mode === "server";
   $("speed").title =
-    mode === "ollama"
+    mode === "server"
       ? "Local runs use a three-second minimum between turns"
       : "Simulation pace";
   $("footer-status").textContent =
     mode === "demo"
       ? "Local demo · deterministic, no model calls"
-      : "Local Ollama · " +
+      : (local.model ? providerNames[local.provider] : "Settings") +
+        " · " +
         (local?.model || "select a model") +
         " · persistent server";
   renderAnalysis();
   if ($("log-dialog").open) renderFullLog();
-  if (local?.run?.error && mode === "ollama" && local.run.error !== lastError) {
+  if (local?.run?.error && mode === "server" && local.run.error !== lastError) {
     lastError = local.run.error;
     toast("Paused: " + lastError);
   }
@@ -486,7 +498,7 @@ function renderAnalysis() {
         ? "The demo simulated " +
           absenceCount +
           " turns on your return from elapsed time. It did not run a model while closed."
-        : mode === "ollama"
+        : mode === "server"
           ? "The local server continues a bounded run while your browser is closed, as long as the computer stays on."
           : "Leave a running demo and it will catch up on return, capped at 120 turns.") +
       "</p>" +
@@ -579,7 +591,7 @@ async function localAction(path, data) {
 function startPoll() {
   clearInterval(poll);
   poll = setInterval(async () => {
-    if (mode !== "ollama" || loading) return;
+    if (mode !== "server" || loading) return;
     try {
       setLocal(await api("state"));
     } catch (e) {
@@ -600,8 +612,8 @@ $("play").addEventListener("click", async () => {
     await localAction("pause", {});
   } else {
     const turns = Number($("run-budget").value);
-    await localAction("run", { turns, delay: 3000 });
-    toast("Local run is bounded to " + turns + " turns.");
+    if (await localAction("run", { turns, delay: 3000 }))
+      toast("Run is bounded to " + turns + " turns.");
   }
 });
 $("step").addEventListener("click", () =>
@@ -716,69 +728,174 @@ $("submit-event").addEventListener("click", async () => {
   $("incident-dialog").close();
   toast("Incident recorded. Advance the world to see the response.");
 });
-$("settings").addEventListener("click", () => {
+const provider = $("provider");
+const keyField = $("api-key");
+const endpoint = $("base-url");
+const modelField = $("model-id");
+const modelList = $("model-select");
+const status = $("settings-status");
+let session;
+function reuseKey() {
+  return (
+    !!session?.hasKey &&
+    session.provider === provider.value &&
+    (provider.value !== "custom" || endpoint.value.trim() === session.baseUrl)
+  );
+}
+function settingsPayload() {
+  return {
+    provider: provider.value,
+    baseUrl: endpoint.value.trim(),
+    apiKey: keyField.value.trim(),
+    reuseKey: reuseKey(),
+    model: modelField.value.trim(),
+  };
+}
+function resetModels() {
+  modelList.hidden = true;
+  modelList.replaceChildren();
+  modelField.value = "";
+  status.textContent = "";
+}
+function refreshProvider() {
+  resetModels();
+  const ollama = provider.value === "ollama";
+  const custom = provider.value === "custom";
+  $("endpoint-group").hidden = !custom;
+  $("key-group").hidden = ollama;
+  $("key-label").textContent = custom ? "API key (optional)" : "API key";
+  keyField.value = "";
+  keyField.placeholder = reuseKey()
+    ? "Using session key · enter to replace"
+    : "";
+  modelField.readOnly = ollama;
+  modelField.placeholder = ollama
+    ? "Load installed models first"
+    : "Enter model ID or load models";
+  if (
+    session?.provider === provider.value &&
+    (!custom || endpoint.value === session.baseUrl)
+  )
+    modelField.value = session.model;
+}
+provider.onchange = refreshProvider;
+endpoint.oninput = refreshProvider;
+keyField.oninput = () => {
+  modelList.hidden = true;
+  modelList.replaceChildren();
+  status.textContent = "";
+};
+modelList.onchange = () => {
+  modelField.value = modelList.value;
+};
+$("settings-dialog").addEventListener("close", () => {
+  keyField.value = "";
+});
+$("settings").addEventListener("click", async () => {
   confirmReset = false;
   $("reset").textContent = "Reset current world";
   $("settings-dialog").showModal();
-});
-$("local-mode").addEventListener("click", async () => {
-  const status = $("settings-status");
-  status.textContent = "Checking the local service and Ollama…";
+  $("model-config").hidden = true;
+  status.textContent = "Checking model service…";
   try {
-    const r = await api("state"),
-      models = await api("models");
-    if (!models.models.length)
-      throw Error("No installed models. Pull a model in Ollama first.");
-    $("model-select").replaceChildren(
-      ...models.models.map((n) => {
-        const option = document.createElement("option");
-        option.value = n;
-        option.textContent = n;
-        return option;
-      }),
-    );
-    if (models.models.includes(r.model)) $("model-select").value = r.model;
+    session = await api("state");
+    provider.value = session.provider;
+    endpoint.value = session.baseUrl || "";
+    refreshProvider();
     $("model-config").hidden = false;
-    status.textContent = "Choose a local model. No API keys or paid requests.";
-  } catch (e) {
+    $("disconnect").hidden = !session.model;
+    if (session.model)
+      status.textContent =
+        "Server using " +
+        providerNames[session.provider] +
+        " · " +
+        session.model;
+  } catch {
     status.textContent =
-      e.message +
-      " For real agents, clone the project, start Ollama and run npm start inside civilization/.";
+      "For model access, run npm start in civilization/ and open the server URL.";
   }
 });
-$("configure-model").addEventListener("click", async () => {
-  const status = $("settings-status");
+async function configure(action) {
+  $("model-config").disabled = true;
+  $("demo-mode").disabled = true;
+  status.textContent =
+    action === "models" ? "Loading models…" : "Updating settings…";
   try {
-    const existing = await api("state"),
-      chosen = $("model-select").value;
-    const r =
-      existing.model === chosen
-        ? existing
-        : await api("config", { model: chosen });
+    const r = await api(
+      action,
+      action === "disconnect" ? {} : settingsPayload(),
+    );
+    if (action === "models") {
+      if (!r.models.length) throw Error("No models found.");
+      modelList.replaceChildren(...r.models.map((n) => new Option(n, n)));
+      if (provider.value !== "ollama" && !r.models.includes(modelField.value)) {
+        modelList.prepend(new Option("Choose a chat model", ""));
+        modelList.value = "";
+      }
+      modelList.hidden = false;
+      if (r.models.includes(modelField.value))
+        modelList.value = modelField.value;
+      modelField.value = modelList.value;
+      status.textContent =
+        "Choose a chat model that can return JSON, then select Use model.";
+      return;
+    }
+    session = r;
+    keyField.value = "";
+    $("disconnect").hidden = !r.model;
+    if (action === "disconnect") {
+      provider.value = "ollama";
+      endpoint.value = "";
+      refreshProvider();
+      if (mode === "server") setLocal(r);
+      status.textContent = "Disconnected. Session key cleared.";
+      return;
+    }
     if (mode === "demo") {
       pauseDemo();
       persist();
     }
-    mode = "ollama";
-    store("infinite-backrooms.v2.mode", "ollama");
+    mode = "server";
+    store("infinite-backrooms.v2.mode", mode);
     local = r;
     state = validateWorld(r.world);
     loadMarker();
     startPoll();
     render();
+    endpoint.value = r.baseUrl || "";
+    keyField.placeholder = r.hasKey
+      ? "Using session key · enter to replace"
+      : "";
     status.textContent =
-      "Connected to " + r.model + ". Press Run world or One turn.";
-    toast("Local Ollama mode connected.");
+      providerNames[r.provider] +
+      " · " +
+      r.model +
+      " selected. Try One turn to test it.";
   } catch (e) {
-    status.textContent = e.message;
+    status.textContent =
+      e.message +
+      (action === "models" && provider.value !== "ollama"
+        ? " You can also enter a model ID manually."
+        : "");
+  } finally {
+    $("model-config").disabled = false;
+    $("demo-mode").disabled = false;
   }
-});
-$("demo-mode").addEventListener("click", () => {
-  if (mode === "ollama" && (local?.run?.running || local?.run?.busy)) {
+}
+$("load-models").onclick = () => configure("models");
+$("configure-model").onclick = () => configure("config");
+$("disconnect").onclick = () => configure("disconnect");
+$("demo-mode").addEventListener("click", async () => {
+  if (mode === "server" && (local?.run?.running || local?.run?.busy)) {
     $("settings-status").textContent =
       "Pause the local world and wait for the turn to stop first.";
     return;
   }
+  if (mode === "server" && local?.provider !== "ollama") {
+    await configure("disconnect");
+    if (local.model) return;
+  }
+  keyField.value = "";
   clearInterval(poll);
   mode = "demo";
   store("infinite-backrooms.v2.mode", "demo");
@@ -801,7 +918,12 @@ $("export").addEventListener("click", () => {
   const u = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = u;
-  a.download = "backrooms-" + mode + "-day-" + dayOf(state.tick) + ".json";
+  a.download =
+    "backrooms-" +
+    (local?.provider || mode) +
+    "-day-" +
+    dayOf(state.tick) +
+    ".json";
   a.click();
   setTimeout(() => URL.revokeObjectURL(u), 5000);
   toast("World snapshot exported.");
@@ -957,11 +1079,10 @@ document.addEventListener("click", (e) => {
 });
 render();
 persist();
-if (get("infinite-backrooms.v2.mode") === "ollama") {
+if (["ollama", "server"].includes(get("infinite-backrooms.v2.mode"))) {
   api("state")
     .then((r) => {
-      if (!r.model) return;
-      mode = "ollama";
+      mode = "server";
       state = validateWorld(r.world);
       local = r;
       loadMarker();

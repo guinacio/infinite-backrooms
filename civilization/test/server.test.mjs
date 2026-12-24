@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -44,6 +44,25 @@ test("local service: real HTTP path, mock Ollama, validation, limits, cancel and
       );
     let body = "";
     for await (const b of req) body += b;
+    if (req.url === "/v1/models")
+      return res.end(JSON.stringify({ data: [{ id: "fixture-chat" }] }));
+    if (req.url === "/v1/chat/completions") {
+      if (req.headers.authorization !== "Bearer test-session-secret") {
+        res.writeHead(401);
+        return res.end("Invalid credentials");
+      }
+      return res.end(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: "```json\n" + JSON.stringify(response) + "\n```",
+              },
+            },
+          ],
+        }),
+      );
+    }
     requests++;
     lastPrompt = JSON.parse(body);
     await sleep(delay);
@@ -145,4 +164,28 @@ test("local service: real HTTP path, mock Ollama, validation, limits, cancel and
   assert.equal(restored.world.lastIncident.title, "Lights out");
   assert.equal(restored.model, "fixture:latest");
   assert.equal(restored.run.running, false);
+
+  const config = {
+    provider: "custom",
+    baseUrl: "http://127.0.0.1:" + mockPort + "/v1",
+    apiKey: "test-session-secret",
+    model: "fixture-chat",
+  };
+  assert.deepEqual((await post("models", config)).body.models, [
+    "fixture-chat",
+  ]);
+  const selected = await post("config", config);
+  assert.equal(selected.status, 200);
+  assert.ok(!JSON.stringify(selected.body).includes(config.apiKey));
+  await post("step");
+  await waitFor(async () => (await get("state")).world.tick === 4);
+  const snapshot = await get("state");
+  assert.equal(snapshot.world.history.at(-1).source, "custom");
+  assert.ok(!JSON.stringify(snapshot).includes(config.apiKey));
+  const saved = await readFile(join(data, "world.json"), "utf8");
+  assert.ok(!saved.includes(config.apiKey));
+  assert.ok(!saved.includes(config.baseUrl));
+  assert.equal(JSON.parse(saved).model, "");
+  assert.equal((await post("disconnect")).body.hasKey, false);
+  assert.equal((await post("step")).status, 400);
 });

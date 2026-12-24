@@ -1368,3 +1368,22 @@ dialog select {
     min-height: 35px;
   }
 }
+#model-config {
+  border: 0;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+  padding: 0;
+  margin: 18px 0 0;
+}
+#model-config legend {
+  padding: 0 10px 0 0;
+  font-size: 14px;
+}
+#model-select,
+#load-models,
+#configure-model {
+  margin-top: 12px;
+}
+#footer-status {
+  overflow-wrap: anywhere;
+}

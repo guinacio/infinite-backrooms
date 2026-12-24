@@ -1,3 +1,4 @@
+import { connection, generate, listModels } from "./providers.mjs";
 import http from "node:http";
 import { readFile, writeFile, rename, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -24,7 +25,8 @@ if (
   ollama.password
 )
   throw Error("OLLAMA_URL must be an HTTP loopback address");
-let world = makeWorld(831702, "ollama"),
+let active = connection({}),
+  world = makeWorld(831702, "server"),
   model = "",
   run = { running: false, busy: false, remaining: 0, delay: 3000, error: null },
   timer = null,
@@ -35,12 +37,16 @@ await mkdir(data, { recursive: true });
 try {
   const saved = JSON.parse(await readFile(db, "utf8"));
   world = validateWorld(saved.world);
-  if (world.mode !== "ollama") throw Error("Invalid local mode");
+  if (world.mode === "ollama") world.mode = "server"; // v2 local saves
+  if (world.mode !== "server") throw Error("Invalid local mode");
   model = typeof saved.model === "string" ? saved.model : "";
 } catch (e) {
   if (e.code !== "ENOENT") throw Error("Cannot read saved world: " + e.message);
 }
-async function save(next = world, nextModel = model) {
+async function save(
+  next = world,
+  nextModel = active.provider === "ollama" ? model : "",
+) {
   const temporary = db + ".tmp";
   await writeFile(
     temporary,
@@ -49,7 +55,15 @@ async function save(next = world, nextModel = model) {
   );
   await rename(temporary, db);
 }
-const snapshot = () => ({ mode: "ollama", world, model, run: { ...run } });
+const snapshot = () => ({
+  mode: "server",
+  provider: active.provider,
+  hasKey: !!active.apiKey,
+  baseUrl: active.provider === "custom" ? active.root : undefined,
+  world,
+  model,
+  run: { ...run },
+});
 function stop() {
   epoch++;
   clearTimeout(timer);
@@ -124,7 +138,7 @@ function promptFor(s, a) {
   };
 }
 async function infer(s, a, signal) {
-  if (!model) throw Error("Select an installed Ollama model first.");
+  if (!model) throw Error("Choose a model first.");
   const req = {
     model,
     stream: false,
@@ -139,18 +153,28 @@ async function infer(s, a, signal) {
       { role: "user", content: JSON.stringify(promptFor(s, a)) },
     ],
   };
-  const r = await fetch(new URL("/api/chat", ollama), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(req),
-    signal,
-    redirect: "error",
-  });
-  if (!r.ok) throw Error("Ollama returned HTTP " + r.status);
-  const j = await r.json();
+  let content;
+  if (active.provider !== "ollama") {
+    content = await generate(active, model, req.messages, signal);
+  } else {
+    const r = await fetch(new URL("/api/chat", ollama), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+      signal,
+      redirect: "error",
+    });
+    if (!r.ok) throw Error("Ollama returned HTTP " + r.status);
+    const j = await r.json();
+    content = j.message?.content;
+  }
   let proposal;
   try {
-    proposal = JSON.parse(j.message?.content);
+    // Some chat models wrap an otherwise valid JSON action in Markdown.
+    const fenced =
+      typeof content === "string" &&
+      content.trim().match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+    proposal = JSON.parse(fenced ? fenced[1] : content);
   } catch {
     throw Error("Model did not return valid JSON. No turn was committed.");
   }
@@ -171,7 +195,7 @@ async function step(auto = false) {
     );
     if (myEpoch !== epoch) return;
     const next = structuredClone(world);
-    applyAction(next, a.id, proposal, "ollama");
+    applyAction(next, a.id, proposal, active.provider);
     await save(next);
     world = next;
     if (auto) {
@@ -209,7 +233,11 @@ async function body(req) {
     s += chunk;
     if (s.length > 16384) throw Error("Request too large");
   }
-  return s ? JSON.parse(s) : {};
+  try {
+    return s ? JSON.parse(s) : {};
+  } catch {
+    throw Error("Invalid JSON request");
+  }
 }
 const staticFiles = new Set([
   "/",
@@ -251,12 +279,33 @@ const server = http.createServer(async (req, res) => {
         });
       mutating = true;
       try {
-        if (path === "/api/config") {
-          const available = await getModels();
-          if (!available.includes(b.model))
-            throw Error("Choose an installed model");
-          await save(world, b.model);
-          model = b.model;
+        if (path === "/api/models") {
+          const config = connection(b, active);
+          const models =
+            config.provider === "ollama"
+              ? await getModels()
+              : await listModels(config);
+          return json(res, 200, { models });
+        }
+        if (path === "/api/config" || path === "/api/disconnect") {
+          const disconnect = path === "/api/disconnect";
+          const config = disconnect ? connection({}) : connection(b, active);
+          const nextModel = disconnect ? "" : b.model;
+          if (!disconnect) {
+            if (
+              typeof nextModel !== "string" ||
+              !/^[!-~]{1,256}$/.test(nextModel)
+            )
+              throw Error("Choose a model or enter a model ID.");
+            if (
+              config.provider === "ollama" &&
+              !(await getModels()).includes(nextModel)
+            )
+              throw Error("Choose an installed model");
+          }
+          await save(world, config.provider === "ollama" ? nextModel : "");
+          active = config;
+          model = nextModel;
           run.error = null;
         } else if (path === "/api/step") {
           if (!model) throw Error("Select a model first");
@@ -276,7 +325,7 @@ const server = http.createServer(async (req, res) => {
           await save(next);
           world = next;
         } else if (path === "/api/reset") {
-          const next = makeWorld(Date.now(), "ollama");
+          const next = makeWorld(Date.now(), "server");
           await save(next);
           world = next;
           run.error = null;
