@@ -163,3 +163,89 @@ test("Anthropic environment credential is confined to Anthropic", () => {
     else process.env.ANTHROPIC_API_KEY = before;
   }
 });
+test("OpenAI keeps the finish reason through the final usage frame and counts reasoning once", async (t) => {
+  const config = connection({ provider: "openai", apiKey });
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    const req = JSON.parse(opts.body);
+    assert.equal(req.reasoning_effort, "low");
+    const frames = [
+      {
+        choices: [
+          { delta: { content: "Unfinished" }, finish_reason: "length" },
+        ],
+      },
+      {
+        choices: [],
+        usage: {
+          prompt_tokens: 72,
+          completion_tokens: 180,
+          completion_tokens_details: { reasoning_tokens: 160 },
+          total_tokens: 252,
+        },
+      },
+    ];
+    return new Response(
+      frames.map((f) => "data: " + JSON.stringify(f) + "\n\n").join("") +
+        "data: [DONE]\n\n",
+    );
+  });
+  await assert.rejects(
+    stream(
+      config,
+      "gpt-5",
+      ["task", "input"],
+      180,
+      AbortSignal.timeout(2000),
+      () => {},
+      true,
+    ),
+    (e) => e.usage === 252 && e.message.includes("length"),
+  );
+});
+test("Ollama side calls disable thinking and reject length stops", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    assert.equal(JSON.parse(opts.body).think, false);
+    return new Response(
+      JSON.stringify({
+        message: { content: "Not yet" },
+        done: true,
+        done_reason: "length",
+        prompt_eval_count: 100,
+        eval_count: 120,
+      }) + "\n",
+    );
+  });
+  await assert.rejects(
+    stream(
+      { provider: "ollama", root: "http://localhost" },
+      "fixture",
+      ["task", "input"],
+      120,
+      AbortSignal.timeout(2000),
+      () => {},
+      true,
+    ),
+    (e) => e.usage === 220 && e.message.includes("length"),
+  );
+});
+test("A missing stop reason at the full output cap cannot certify a complete reply", async (t) => {
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response(
+        'data: {"choices":[{"delta":{"content":"Maybe"}}],"usage":{"prompt_tokens":20,"completion_tokens":120}}\n\ndata: [DONE]\n\n',
+      ),
+  );
+  await assert.rejects(
+    stream(
+      connection({ provider: "custom", baseUrl: "http://localhost:4321/v1" }),
+      "chat",
+      ["task", "input"],
+      120,
+      AbortSignal.timeout(2000),
+      () => {},
+    ),
+    (e) => e.usage === 140 && e.message.includes("without a finish reason"),
+  );
+});

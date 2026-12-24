@@ -158,7 +158,13 @@ function render(force = false) {
     ] || s.phase;
   $("status").className = s.running ? "live" : "";
   $("tokens").textContent =
-    (s.estimated ? "≤ " : "") + fmt(s.used) + " / " + fmt(s.budget) + " tokens";
+    !s.running && budget !== s.budget
+      ? fmt(budget) + " next run"
+      : (s.estimated ? "≈ " : "") +
+        fmt(s.used) +
+        " / " +
+        fmt(s.budget) +
+        " tokens";
   $("run").textContent = s.running ? "Pause" : "Start";
   $("run").disabled = !s.running && s.busy;
   $("step").disabled = s.running || s.busy;
@@ -176,6 +182,23 @@ function render(force = false) {
         ? "Next call exceeds budget. Start a new run to continue."
         : "Open Settings to choose models, or edit the cast to enable a voice.");
   }
+  const paid = s.cast.some((p) => p.enabled && p.provider !== "ollama");
+  $("run-info").hidden = s.running || !paid;
+  $("run-info").textContent =
+    "Next run · " +
+    fmt(budget) +
+    " tokens. Up to three calls per turn. Provider charges may continue after closing this tab.";
+  const issue = s.diagnostics?.at(-1);
+  $("diagnostics").hidden = !issue;
+  if (issue)
+    $("diagnostics").textContent =
+      "Turn " +
+      issue.turn +
+      " · " +
+      issue.stage +
+      " skipped. " +
+      issue.message +
+      "  Details →";
   $("roomCount").textContent = String(s.rooms.length).padStart(2, "0");
   $("rooms").innerHTML = s.rooms
     .map(
@@ -330,7 +353,7 @@ function notes() {
             esc(q.name) +
             "</strong><p>" +
             esc(
-              v && s.turns - v.turn <= 55
+              v && s.turns - v.turn <= 120
                 ? v.text
                 : v
                   ? "The details have faded."
@@ -350,6 +373,15 @@ function notes() {
         .reverse()
         .map(quote)
         .join("");
+    const older = (p.recalls || []).filter(
+      (m) => m.room === p.room && s.seq - m.id > 48 && s.seq - m.id <= 240,
+    );
+    if (older.length)
+      $("notes").insertAdjacentHTML(
+        "beforeend",
+        '<div class="note eyebrow">Earlier in this room · excerpts</div>' +
+          older.reverse().map(quote).join(""),
+      );
     $("focus").onchange = () => {
       focused = $("focus").value;
       notes();
@@ -614,11 +646,31 @@ $("presets").onclick = () => {
         }),
     );
 };
-let budget;
+$("diagnostics").onclick = () =>
+  modal(
+    "Skipped background calls",
+    "<p>Latest ten skips this run. Completed replies stay in the transcript. Usage is counted even if no text was saved.</p>" +
+      state.diagnostics
+        .slice()
+        .reverse()
+        .map(
+          (d) =>
+            '<div class="note"><strong>Turn ' +
+            d.turn +
+            " · " +
+            esc(d.stage) +
+            "</strong><p>" +
+            esc(d.message) +
+            "</p></div>",
+        )
+        .join(""),
+  );
+let budget,
+  pendingBudget = false;
 $("tokens").onclick = () => {
   modal(
     "Run budget",
-    "<p>All calls count, including room changes and memories. The server reserves input bytes plus framing and the maximum reply before each call. Missing usage and interrupted requests keep this estimate.</p><p>Lifetime usage including estimates · " +
+    "<p>Provider charges can apply. Each turn may make three calls, including room changes and memories. All count against the limit. The limit is a token allowance, not a currency cap. The server reserves input bytes plus framing and the maximum reply before each call. Missing usage and interrupted requests keep this estimate.</p><p>Lifetime usage including estimates · " +
       fmt(state.total) +
       '</p><label>Tokens per new run<input type="number" id="budget" min="256" max="10000000" value="' +
       budget +
@@ -628,7 +680,8 @@ $("tokens").onclick = () => {
     if (!$("budget").reportValidity() || !$("budget").value) return;
     budget = Number($("budget").value);
     $("modal").close();
-    $("tokens").textContent = fmt(budget) + " next run";
+    pendingBudget = true;
+    render();
   };
 };
 $("run").onclick = () =>
@@ -657,7 +710,8 @@ const source = new EventSource("/api/events");
 source.addEventListener("state", (event) => {
   const first = !state;
   state = JSON.parse(event.data);
-  budget ??= state.budget;
+  if (state.running && state.budget === budget) pendingBudget = false;
+  if (!pendingBudget) budget = state.budget;
   render(first);
   if (first && until > state.seq) until = 0;
 });

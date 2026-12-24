@@ -43,6 +43,14 @@ for (const provider of ["openai", "anthropic"])
   if (process.env[provider.toUpperCase() + "_API_KEY"])
     connections.set(provider, connection({ provider }));
 const listeners = new Set();
+const limits = {
+  Speech: 1024,
+  Archive: 1536,
+  "Room reader": 384,
+  Impression: 512,
+};
+const sideTimeout = Number(process.env.SIDE_TIMEOUT_MS) || 45000;
+s.diagnostics ??= [];
 const checkedLocalModels = new Set();
 let running = false,
   task = null,
@@ -84,7 +92,8 @@ function pause(reason = "Paused") {
 function live(signal) {
   signal.throwIfAborted();
 }
-async function generate(p, messages, cap, stage, signal) {
+async function generate(p, messages, stage, signal, background = false) {
+  const cap = limits[stage];
   live(signal);
   const config = connections.get(p.provider);
   if (!config || !p.model)
@@ -102,36 +111,52 @@ async function generate(p, messages, cap, stage, signal) {
   s.used += held;
   s.total += held;
   phase = stage;
-  draft =
-    stage === "Speaking"
-      ? { room: p.room, name: p.name, color: p.color, text: "", thinking: "" }
-      : null;
+  draft = !background
+    ? { room: p.room, name: p.name, color: p.color, text: "", thinking: "" }
+    : null;
   const previous = s.estimated;
   s.estimated = true;
   save();
   notify();
-  const result = await stream(
-    config,
-    p.model,
-    messages,
-    limit,
-    AbortSignal.any([signal, AbortSignal.timeout(90000)]),
-    (chunk) => {
-      live(signal);
-      if (draft) {
-        Object.assign(draft, chunk);
-        notify("draft", draft);
-      }
-    },
-  );
-  live(signal);
-  if (result.usage) {
-    s.used += result.usage - held;
-    s.total += result.usage - held;
-    s.estimated = previous;
+  const timeout = AbortSignal.timeout(background ? sideTimeout : 120000);
+  let actual;
+  try {
+    const result = await stream(
+      config,
+      p.model,
+      messages,
+      limit,
+      AbortSignal.any([signal, timeout]),
+      (chunk) => {
+        live(signal);
+        if (draft) {
+          Object.assign(draft, chunk);
+          notify("draft", draft);
+        }
+      },
+      background,
+    );
+    actual = result.usage;
+    live(signal);
+    return result;
+  } catch (e) {
+    actual = e.usage;
+    live(signal);
+    const message = timeout.aborted
+      ? "Provider timed out."
+      : e.message.slice(0, 200);
+    if (!background) throw Error(stage + " · " + message);
+    s.diagnostics.push({ stage, turn: s.turns, message });
+    s.diagnostics = s.diagnostics.slice(-10);
+    return null;
+  } finally {
+    draft = null;
+    if (actual) {
+      s.used += actual - held;
+      s.total += actual - held;
+      s.estimated = previous;
+    }
   }
-  draft = null;
-  return result;
 }
 async function turn() {
   if (!running || task) return;
@@ -153,11 +178,14 @@ async function turn() {
     const answer = await generate(
       p,
       dialogue(s, selection),
-      archive ? 220 : 160,
-      "Speaking",
+      archive ? "Archive" : "Speech",
       signal,
     );
     live(signal);
+    if (selection.pivot && !archive) {
+      s.lastPivot ??= {};
+      s.lastPivot[p.room] = s.turns + 1;
+    }
     s.answered ??= {};
     s.answered[p.room] = through;
     const line = record(
@@ -187,15 +215,14 @@ async function turn() {
         line.text,
       );
     if (s.turns % 2 === 0 || movement || s.turns === 1) {
-      const result = await generate(
-        p,
-        placePrompt(s, room),
-        64,
-        "Listening to the room",
-        signal,
-      );
+      // Let an unambiguous first-person departure stand on its own.
+      const departure = movement && readPlace(s, room, line, "none");
+      const result =
+        !departure &&
+        (await generate(p, placePrompt(s, room), "Room reader", signal, true));
       live(signal);
-      const change = readPlace(s, room, line, result.text);
+      const change =
+        departure || (result && readPlace(s, room, line, result.text));
       if (change) {
         append({ kind: "place", change });
         save();
@@ -206,12 +233,12 @@ async function turn() {
       const result = await generate(
         p,
         reflection(s, p, target),
-        72,
-        "Remembering",
+        "Impression",
         signal,
+        true,
       );
       live(signal);
-      remember(s, p, target, result.text, line.id);
+      if (result) remember(s, p, target, result.text, line.id);
     }
     if (s.used >= s.budget) pause("Budget reached");
     else if (one) pause();
@@ -271,6 +298,7 @@ function modify(path, b) {
       checkedLocalModels.clear();
       one = path === "step";
       s.budget = b.budget;
+      s.diagnostics = [];
       s.used = 0;
       s.estimated = false;
       error = "";
