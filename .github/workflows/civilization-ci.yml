@@ -1,0 +1,25 @@
+name: Civilization checks
+on:
+  pull_request:
+    paths:
+      - 'civilization/**'
+      - '.github/workflows/civilization-ci.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'civilization/**'
+      - '.github/workflows/civilization-ci.yml'
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: civilization
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test

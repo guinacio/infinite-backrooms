@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#101310" />
+    <meta
+      name="description"
+      content="An observatory for a persistent fictional AI civilization."
+    />
+    <title>Infinite Backrooms — The Observatory</title>
+    <link rel="icon" href="./favicon.svg" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="./" aria-label="Infinite Backrooms home"
+        ><svg
+          width="34"
+          height="34"
+          viewBox="0 0 40 40"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M5 6h30v28H5zM12 12h16v22H12zM19 18h9v16h-9"
+            stroke="currentColor"
+            stroke-width="1.5"
+          />
+          <circle cx="24" cy="26" r="1" fill="currentColor" /></svg
+        ><span
+          >INFINITE<span class="brand-light">BACKROOMS</span
+          ><small>THE OBSERVATORY &nbsp; / &nbsp; VOL. 02</small></span
+        ></a
+      >
+      <div class="top-right">
+        <span id="mode-badge" class="mode"><i></i> DEMO SIMULATION</span
+        ><button id="settings" class="quiet">
+          <span aria-hidden="true">⚙</span> <span>Settings</span>
+        </button>
+      </div>
+    </header>
+    <main>
+      <section class="intro">
+        <div>
+          <div class="eyebrow">
+            <span class="small-dot"></span> SECTOR 00 &nbsp; / &nbsp;
+            OBSERVATION TERMINAL
+          </div>
+          <h1>Life in the in-between<span>.</span></h1>
+          <p>Six minds. Five rooms. A world that changes with every choice.</p>
+        </div>
+        <div class="clock">
+          <div class="eyebrow">
+            COLONY TIME <span id="run-state" class="clock-state">PAUSED</span>
+          </div>
+          <strong id="clock">DAY 02 <span>08:00</span></strong>
+          <div id="turn-count" class="muted">32 recorded turns</div>
+        </div>
+      </section>
+      <section class="metrics" aria-label="Colony status">
+        <div class="metric">
+          <span class="metric-symbol">◈</span>
+          <div>
+            <span>Supplies</span><strong id="supplies">—</strong>
+            <div class="bar"><i id="supplies-bar"></i></div>
+          </div>
+        </div>
+        <div class="metric">
+          <span class="metric-symbol">ϟ</span>
+          <div>
+            <span>Power</span><strong id="power">—</strong>
+            <div class="bar"><i id="power-bar"></i></div>
+          </div>
+        </div>
+        <div class="metric">
+          <span class="metric-symbol">◎</span>
+          <div>
+            <span>Cohesion</span><strong id="cohesion">—</strong>
+            <div class="bar"><i id="cohesion-bar"></i></div>
+          </div>
+        </div>
+        <div class="metric">
+          <span class="metric-symbol">✧</span>
+          <div>
+            <span>Uncertainty</span><strong id="mystery">—</strong>
+            <div class="bar"><i id="mystery-bar"></i></div>
+          </div>
+        </div>
+      </section>
+      <div class="dashboard">
+        <aside class="panel roster">
+          <div class="panel-title">
+            <div>
+              <span class="kicker">01 / INHABITANTS</span>
+              <h2>Residents</h2>
+            </div>
+            <span class="count">06</span>
+          </div>
+          <div id="residents"></div>
+          <div class="roster-foot">
+            <div class="eyebrow">NEXT TO ACT</div>
+            <div id="next-agent"></div>
+          </div>
+        </aside>
+        <section class="panel map-panel">
+          <div class="panel-title">
+            <div>
+              <span class="kicker">02 / SPATIAL OBSERVATION</span>
+              <h2>Colony map</h2>
+            </div>
+            <span class="map-coord">LEVEL 0<br />GRID 05 × 05</span>
+          </div>
+          <div class="map" id="map">
+            <svg
+              class="map-lines"
+              viewBox="0 0 1000 620"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <defs>
+                <pattern
+                  id="hatch"
+                  width="10"
+                  height="10"
+                  patternUnits="userSpaceOnUse"
+                >
+                  <path d="M0 10L10 0" stroke="#494e3f" stroke-width=".5" />
+                </pattern>
+              </defs>
+              <path
+                d="M150 124H480V273H800V124 M150 484H480V273H800V484"
+                stroke="#353b31"
+                stroke-width="56"
+                fill="none"
+              />
+              <path
+                d="M150 124H480V273H800V124 M150 484H480V273H800V484"
+                stroke="#7f8065"
+                stroke-width="1.4"
+                stroke-dasharray="6 8"
+                fill="none"
+              />
+              <rect
+                x="600"
+                y="362"
+                width="78"
+                height="42"
+                fill="url(#hatch)"
+                stroke="#45493c"
+              />
+              <path
+                d="M23 25h35m-35 0v35M977 25h-35m35 0v35M23 595h35m-35 0v-35M977 595h-35m35 0v-35"
+                stroke="#6b7059"
+                fill="none"
+              /></svg
+            ><span class="map-axis a">N ↑</span
+            ><span class="map-axis b">L0 / 000</span>
+            <div id="rooms"></div>
+            <div class="map-scale"><span></span> 10 m*</div>
+          </div>
+          <div id="room-info" class="room-info">
+            <span class="small-dot"></span> Select a room or resident to inspect
+            their location.
+          </div>
+          <div class="controls">
+            <button id="play" class="primary">▶ <span>Run world</span></button
+            ><button id="step" class="secondary">
+              <span class="symbol" aria-hidden="true">▸▸</span>
+              <span>One turn</span>
+            </button>
+            <div class="speed">
+              <label for="speed">PACE</label
+              ><select id="speed">
+                <option value="2500">1×</option>
+                <option value="900">3×</option>
+                <option value="250">10×</option>
+              </select>
+            </div>
+            <button id="intervene" class="intervene">
+              ✦ <span>Intervene</span>
+            </button>
+          </div>
+        </section>
+        <section class="panel journal">
+          <div class="panel-title">
+            <div>
+              <span class="kicker">03 / OBSERVATION LOG</span>
+              <h2>Live chronicle</h2>
+            </div>
+            <span class="live-indicator" id="live-label"><i></i> PAUSED</span>
+          </div>
+          <div class="journal-filters">
+            <button class="filter active" data-filter="all">All</button
+            ><button class="filter" data-filter="social">Social</button
+            ><button class="filter" data-filter="incident">Incidents</button
+            ><button class="filter" data-filter="world">World</button>
+          </div>
+          <div
+            id="journal-list"
+            class="journal-list"
+            aria-label="Recent world events"
+          ></div>
+          <button class="journal-more" id="full-log">
+            Open full chronicle ↗
+          </button>
+        </section>
+      </div>
+      <section class="panel analysis">
+        <div class="panel-title">
+          <div>
+            <span class="kicker">04 / FIELD NOTES</span>
+            <h2>Beyond the conversation</h2>
+          </div>
+          <div class="tabs" role="tablist" aria-label="Field notes">
+            <button role="tab" aria-selected="true" data-tab="resident">
+              Resident</button
+            ><button role="tab" aria-selected="false" data-tab="relationships">
+              Relationships</button
+            ><button role="tab" aria-selected="false" data-tab="lore">
+              Lore</button
+            ><button role="tab" aria-selected="false" data-tab="absence">
+              Since you left
+            </button>
+          </div>
+        </div>
+        <div id="analysis-body" role="tabpanel"></div>
+      </section>
+      <footer>
+        <span
+          >INFINITE BACKROOMS <b> / </b> AN EXPERIMENT IN EMERGENT SOCIETY</span
+        ><span id="footer-status"
+          >Local demo · deterministic, no model calls</span
+        ><span>ROOM 00 <b>◫</b></span>
+      </footer>
+    </main>
+    <dialog id="incident-dialog">
+      <form method="dialog">
+        <div class="dialog-header">
+          <div>
+            <span class="kicker">OBSERVER CONTROL</span>
+            <h2>Change the world</h2>
+            <p>
+              The residents will witness the incident. Its consequences are
+              yours to observe.
+            </p>
+          </div>
+          <button value="cancel" class="close" aria-label="Close">×</button>
+        </div>
+        <div id="incident-options"></div>
+        <label for="custom-event">Or introduce your own event</label
+        ><textarea
+          id="custom-event"
+          maxlength="280"
+          rows="3"
+          placeholder="A handwritten note appears beneath the door…"
+        ></textarea>
+        <div class="dialog-actions">
+          <button value="cancel" class="secondary">Cancel</button
+          ><button id="submit-event" class="primary" type="button">
+            Introduce event
+          </button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="settings-dialog">
+      <form method="dialog">
+        <div class="dialog-header">
+          <div>
+            <span class="kicker">TERMINAL CONFIGURATION</span>
+            <h2>Observation settings</h2>
+          </div>
+          <button class="close" value="cancel" aria-label="Close">×</button>
+        </div>
+        <div class="settings-card">
+          <h3>Simulation engine</h3>
+          <p>
+            The browser demo uses a seeded, rule-based policy. No language
+            models, no API keys. Local Ollama mode lets models choose actions
+            within the same world rules.
+          </p>
+          <button id="demo-mode" type="button" class="secondary">
+            Switch to demo</button
+          ><button id="local-mode" type="button" class="primary">
+            Connect local Ollama
+          </button>
+          <div id="model-config" hidden>
+            <label for="model-select">Installed Ollama model</label
+            ><select id="model-select"></select
+            ><label for="run-budget"
+              >Maximum turns per unattended run (1–120)</label
+            ><input
+              type="number"
+              id="run-budget"
+              min="1"
+              max="120"
+              value="48"
+            /><button id="configure-model" type="button" class="primary">
+              Use model
+            </button>
+          </div>
+          <p id="settings-status" role="status"></p>
+        </div>
+        <div class="settings-card">
+          <h3>World archive</h3>
+          <p>
+            Export your world as a versioned JSON snapshot. Reset starts a new
+            world; export first if you want to keep this one.
+          </p>
+          <div class="dialog-actions">
+            <button id="export" type="button" class="secondary">
+              ↓ Export world</button
+            ><button id="import" type="button" class="secondary">
+              ↑ Import demo</button
+            ><input
+              type="file"
+              accept=".json,application/json"
+              id="import-file"
+              hidden
+            />
+          </div>
+          <button id="reset" type="button" class="danger">
+            Reset current world
+          </button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="log-dialog">
+      <form method="dialog">
+        <div class="dialog-header">
+          <div>
+            <span class="kicker">ARCHIVE / LAST 600 ENTRIES</span>
+            <h2>Complete chronicle</h2>
+          </div>
+          <button value="cancel" class="close" aria-label="Close">×</button>
+        </div>
+        <label for="log-search">Search chronicle</label
+        ><input
+          id="log-search"
+          type="search"
+          placeholder="Resident, action, event or room"
+        />
+        <div id="full-log-list"></div>
+      </form>
+    </dialog>
+    <dialog id="record-dialog">
+      <form method="dialog">
+        <div class="dialog-header">
+          <div>
+            <span class="kicker">EVIDENCE / EVENT RECORD</span>
+            <h2 id="record-title">Record</h2>
+          </div>
+          <button class="close" value="cancel" aria-label="Close">×</button>
+        </div>
+        <div id="record-body"></div>
+      </form>
+    </dialog>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <script src="./app.js" type="module"></script>
+  </body>
+</html>
