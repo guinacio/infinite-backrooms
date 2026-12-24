@@ -29,7 +29,17 @@ export function connection(
   { provider = "ollama", baseUrl, apiKey = "", reuseKey },
   current,
 ) {
-  if (provider === "ollama") return { provider };
+  if (provider === "ollama") {
+    const url = new URL(process.env.OLLAMA_URL || "http://127.0.0.1:11434");
+    if (
+      !loopback.includes(url.hostname) ||
+      url.protocol !== "http:" ||
+      url.username ||
+      url.password
+    )
+      throw Error("Ollama must be local.");
+    return { provider, root: url.origin };
+  }
   if (
     typeof provider !== "string" ||
     (provider !== "custom" && !Object.hasOwn(roots, provider))
@@ -43,6 +53,10 @@ export function connection(
     !apiKey
   )
     apiKey = current.apiKey;
+  if (!apiKey && provider === "anthropic")
+    apiKey = process.env.ANTHROPIC_API_KEY || "";
+  if (!apiKey && provider === "openai")
+    apiKey = process.env.OPENAI_API_KEY || "";
   if (typeof apiKey !== "string" || !/^[!-~]{0,4096}$/.test(apiKey))
     throw Error("Invalid API key format.");
   if (!apiKey && provider !== "custom")
@@ -51,7 +65,12 @@ export function connection(
 }
 
 async function request({ provider, root, apiKey }, path, signal, payload) {
-  const headers = { Accept: "application/json" };
+  const headers = {
+    Accept:
+      payload && provider !== "ollama"
+        ? "text/event-stream"
+        : "application/json",
+  };
   if (provider === "anthropic") {
     headers["x-api-key"] = apiKey;
     headers["anthropic-version"] = "2023-06-01";
@@ -83,43 +102,155 @@ async function request({ provider, root, apiKey }, path, signal, payload) {
         : "Check the endpoint and model.";
     throw Error("Provider HTTP " + response.status + ". " + hint);
   }
+  return response;
+}
+function parse(raw, config) {
   try {
-    const raw = await response.text();
-    if (apiKey?.length >= 8 && raw.includes(apiKey)) throw Error();
-    return JSON.parse(raw);
+    const obj = JSON.parse(raw);
+    if (
+      !obj ||
+      obj.error ||
+      (config.apiKey?.length >= 8 &&
+        JSON.stringify(obj).includes(config.apiKey))
+    )
+      throw Error();
+    return obj;
   } catch {
-    throw Error("Invalid provider response.");
+    throw Error("Invalid or failed provider response.");
   }
 }
-
-export async function listModels(config) {
-  const result = await request(config, "/models", AbortSignal.timeout(5000));
-  if (!Array.isArray(result.data)) throw Error("Model list unavailable.");
-  return result.data
-    .map((m) => m?.id)
-    .filter((id) => typeof id === "string" && id.length && id.length <= 256)
+export async function listModels(config, signal) {
+  const local = config.provider === "ollama";
+  const r = await request(
+    config,
+    local ? "/api/tags" : "/models",
+    signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(8000)])
+      : AbortSignal.timeout(8000),
+  );
+  const data = parse(await r.text(), config);
+  const ids = local
+    ? data.models
+        ?.filter(
+          (m) =>
+            m.size > 0 &&
+            !m.remote_host &&
+            !m.remote_model &&
+            !/(?:^|[-:])cloud(?:$|[-:])/i.test(m.name),
+        )
+        .map((m) => m.name)
+    : data.data?.map((m) => m.id);
+  if (!Array.isArray(ids)) throw Error("Model list unavailable.");
+  return ids
+    .filter((id) => typeof id === "string" && id.length <= 180)
+    .slice(0, 1000)
     .sort();
 }
-
-export async function generate(config, model, messages, signal) {
-  if (config.provider === "anthropic") {
-    const result = await request(config, "/messages", signal, {
-      model,
-      max_tokens: 1024,
-      system: messages[0].content,
-      messages: messages.slice(1),
-    });
-    return result.content?.find((block) => block.type === "text")?.text;
-  }
-  const result = await request(config, "/chat/completions", signal, {
+export async function stream(
+  config,
+  model,
+  [system, prompt],
+  limit,
+  signal,
+  emit,
+) {
+  const local = config.provider === "ollama",
+    claude = config.provider === "anthropic",
+    openai = config.provider === "openai";
+  const body = {
     model,
-    messages,
-    ...(config.provider === "openai"
-      ? {
-          max_completion_tokens: 2048,
-          response_format: { type: "json_object" },
-        }
-      : { max_tokens: 1024 }),
-  });
-  return result.choices?.[0]?.message?.content;
+    stream: true,
+    messages: [{ role: "user", content: prompt }],
+  };
+  if (claude) {
+    body.system = system;
+    body.max_tokens = limit;
+  } else {
+    body.messages.unshift({ role: "system", content: system });
+    if (local) body.options = { num_predict: limit };
+    else {
+      body[openai ? "max_completion_tokens" : "max_tokens"] = limit;
+      if (openai || config.provider === "custom")
+        body.stream_options = { include_usage: true };
+    }
+  }
+  const r = await request(
+    config,
+    local ? "/api/chat" : claude ? "/messages" : "/chat/completions",
+    signal,
+    body,
+  );
+  let pending = "",
+    text = "",
+    thinking = "",
+    input = 0,
+    output = 0,
+    done = false;
+  function consume(row) {
+    row = row.trim();
+    if (!row || (!local && !row.startsWith("data:"))) return;
+    if (!local) row = row.slice(5).trim();
+    if (row === "[DONE]") {
+      done = true;
+      return;
+    }
+    const j = parse(row, config),
+      delta = j.choices?.[0]?.delta;
+    let piece = "",
+      thought = "";
+    if (local) {
+      piece = j.message?.content;
+      thought = j.message?.thinking;
+      if (j.done) {
+        done = true;
+        input = j.prompt_eval_count;
+        output = j.eval_count;
+      }
+    } else if (claude) {
+      if (j.type === "message_start") {
+        const u = j.message?.usage || {};
+        input =
+          (u.input_tokens || 0) +
+          (u.cache_read_input_tokens || 0) +
+          (u.cache_creation_input_tokens || 0);
+      }
+      if (j.type === "message_delta") output = j.usage?.output_tokens;
+      if (j.type === "message_stop") done = true;
+      if (j.type === "content_block_delta") {
+        if (j.delta?.type === "text_delta") piece = j.delta.text;
+        if (j.delta?.type === "thinking_delta") thought = j.delta.thinking;
+      }
+    } else {
+      piece = delta?.content;
+      if (config.provider === "custom") thought = delta?.reasoning_content;
+      if (j.usage) {
+        input = j.usage.prompt_tokens;
+        output = j.usage.completion_tokens;
+      }
+    }
+    if (typeof piece === "string") text += piece;
+    if (typeof thought === "string") thinking += thought;
+    if (text.length + thinking.length > limit * 16 + 512)
+      throw Error("Provider exceeded response limit.");
+    if (piece || thought) emit({ text, thinking });
+  }
+  for await (const chunk of r.body.pipeThrough(new TextDecoderStream())) {
+    pending += chunk;
+    if (pending.length > 2_000_000) throw Error("Provider frame too large.");
+    const rows = pending.split("\n");
+    pending = rows.pop();
+    for (const row of rows) consume(row);
+    if (done) break;
+  }
+  if (pending && !done) consume(pending);
+  if (!done || !text.trim())
+    throw Error("Model stream ended without a complete reply.");
+  const usage =
+    Number.isSafeInteger(input) &&
+    input > 0 &&
+    Number.isSafeInteger(output) &&
+    output > 0
+      ? input + output
+      : null;
+  return { text: text.trim(), thinking: thinking.trim(), usage };
 }

@@ -1,1097 +1,670 @@
-import {
-  ROOMS,
-  EVENTS,
-  PERSONAS,
-  makeWorld,
-  demoWorld,
-  demoStep,
-  inject,
-  worldSummary,
-  validateWorld,
-  pair,
-  dayOf,
-  hourOf,
-  nextAgent,
-  agentById,
-  roomById,
-} from "./world.js";
 const $ = (id) => document.getElementById(id);
-const esc = (v) =>
-  String(v ?? "").replace(
+const esc = (s) =>
+  String(s ?? "").replace(
     /[&<>"']/g,
     (c) =>
       ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
         c
       ],
   );
-const time = (t) => "D" + String(dayOf(t)).padStart(2, "0") + " " + hourOf(t);
-const KEY = "infinite-backrooms.v2.demo",
-  VISIT = "infinite-backrooms.v2.markers";
-let state = demoWorld(),
-  mode = "demo",
-  playing = false,
-  speed = 2500,
-  timer = null,
-  hiddenAt = null,
-  lastViewed = state.serial,
-  absenceCount = 0,
-  selected = "atlas",
-  selectedRoom = null,
-  tab = "resident",
-  filter = "all",
-  selectedEvent = "door",
-  toastTimer = null,
-  local = null,
-  poll = null,
-  loading = false,
-  confirmReset = false;
-const store = (k, v) => {
-  try {
-    localStorage.setItem(k, JSON.stringify(v));
-    return true;
-  } catch {
-    return false;
-  }
-};
-const get = (k) => {
-  try {
-    return JSON.parse(localStorage.getItem(k));
-  } catch {
-    return null;
-  }
-};
-let stored = get(KEY);
-if (stored) {
-  try {
-    state = validateWorld(stored.world);
-    if (state.mode !== "demo") throw Error("Wrong mode");
-    speed = [2500, 900, 250].includes(stored.speed) ? stored.speed : 2500;
-    lastViewed = Number.isSafeInteger(stored.lastViewed)
-      ? Math.min(stored.lastViewed, state.serial)
-      : state.serial;
-    if (stored.playing && Number.isFinite(stored.savedAt)) {
-      const turns = Math.min(
-        120,
-        Math.max(0, Math.floor((Date.now() - stored.savedAt) / speed)),
-      );
-      for (let i = 0; i < turns; i++) demoStep(state);
-      absenceCount = turns;
-      playing = false;
-    }
-  } catch {
-    state = demoWorld();
-    lastViewed = state.serial;
-  }
-}
-$("speed").value = String(speed);
-function persist() {
-  if (mode === "demo")
-    store(KEY, {
-      world: state,
-      playing,
-      speed,
-      lastViewed: state.serial,
-      savedAt: playing && hiddenAt ? hiddenAt : Date.now(),
-    });
-}
-function markVisit() {
-  const m = get(VISIT) || {};
-  m[mode] = state.serial;
-  store(VISIT, m);
-}
-function loadMarker() {
-  const m = get(VISIT) || {};
-  lastViewed = Math.min(
-    Number.isSafeInteger(m[mode]) ? m[mode] : state.serial,
-    state.serial,
-  );
-}
-function toast(text) {
-  $("toast").textContent = text;
-  $("toast").classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $("toast").classList.remove("show"), 4500);
-}
-function avatar(a, extra = "") {
-  return (
-    '<span class="avatar ' +
-    extra +
-    '" style="--c:' +
-    esc(a?.color || "#d5c18b") +
-    '">' +
-    esc(a?.initials || "✦") +
-    "</span>"
-  );
-}
-function agentName(id) {
-  return agentById(state, id)?.name || "Observer";
-}
-function label(e) {
-  return (
-    {
-      move: "movement",
-      talk: "conversation",
-      cooperate: "cooperation",
-      disagree: "disagreement",
-      explore: "exploration",
-      repair: "repair",
-      gather: "gathering",
-      reflect: "reflection",
-      incident: "incident",
-    }[e.kind] || e.kind
-  );
-}
-function renderEntry(e) {
-  const a = agentById(state, e.actor),
-    target = agentById(state, e.target),
-    room = roomById(e.room);
-  return (
-    '<article class="entry ' +
-    (e.kind === "incident" ? "incident" : "") +
-    '" style="--c:' +
-    esc(a?.color || "#d5c18b") +
-    '">' +
-    avatar(a) +
-    '<div><div class="entry-head"><b>' +
-    esc(a?.name || "Observer") +
-    '</b><span class="action">' +
-    esc(label(e)) +
-    "</span><time>" +
-    time(e.tick) +
-    "</time></div><p>" +
-    esc(e.title || "") +
-    (e.title ? " · " : "") +
-    esc(e.text) +
-    '</p><div class="entry-meta">' +
-    esc(room?.name || "") +
-    (target ? " · " + esc(target.name) : "") +
-    (e.detail ? " · " + esc(e.detail) : "") +
-    ' <button class="record-link" data-record="' +
-    e.id +
-    '" aria-label="Inspect record ' +
-    e.id +
-    '">#' +
-    e.id +
-    " ↗</button></div></div></article>"
-  );
-}
-function filteredHistory() {
-  return state.history.filter(
-    (e) =>
-      filter === "all" ||
-      (filter === "incident"
-        ? e.kind === "incident"
-        : filter === "social"
-          ? ["talk", "cooperate", "disagree"].includes(e.kind)
-          : !["incident", "talk", "cooperate", "disagree"].includes(e.kind)),
-  );
-}
-const providerNames = {
-  ollama: "Local Ollama",
+const names = {
+  ollama: "Ollama",
   openai: "OpenAI",
   anthropic: "Anthropic",
   custom: "OpenAI-compatible",
 };
-function render() {
-  const a = nextAgent(state),
-    sum = worldSummary(state),
-    running = mode === "demo" ? playing : !!local?.run?.running,
-    busy = mode === "server" && !!local?.run?.busy;
-  $("mode-badge").innerHTML =
-    "<i></i> " +
-    (mode === "demo"
-      ? "DEMO SIMULATION"
-      : local.model
-        ? providerNames[local.provider].toUpperCase()
-        : "DISCONNECTED");
-  $("clock").innerHTML =
-    "DAY " +
-    String(dayOf(state.tick)).padStart(2, "0") +
-    " <span>" +
-    hourOf(state.tick) +
-    "</span>";
-  $("turn-count").textContent =
-    state.tick +
-    " recorded turns" +
-    (mode === "server" && running
-      ? " · " + local.run.remaining + " remaining"
-      : "");
-  $("run-state").textContent = busy
-    ? "THINKING"
-    : running
-      ? "RUNNING"
-      : "PAUSED";
-  $("live-label").classList.toggle("running", running || busy);
-  $("live-label").innerHTML =
-    "<i></i> " + (busy ? "THINKING" : running ? "LIVE" : "PAUSED");
-  for (const [k, value] of Object.entries({
-    ...state.resources,
-    cohesion: sum.cohesion,
-  })) {
-    $(k).textContent = value + "%";
-    $(k + "-bar").style.width = value + "%";
-  }
-  $("next-agent").innerHTML =
-    '<div class="next">' +
-    avatar(a) +
-    "<div><strong>" +
-    esc(a.name) +
-    "</strong><small>" +
-    esc(a.role) +
-    "</small></div></div>";
-  $("residents").innerHTML = state.agents
+const labels = {
+  wall: "Wall inscription",
+  object: "Object appeared",
+  open: "Room opened",
+  close: "Door closed",
+  wander: "Footsteps",
+};
+const fmt = (n) => n.toLocaleString("en-US");
+const time = (t) =>
+  new Date(t).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+const options = (list, current) =>
+  list
     .map(
-      (a) =>
-        '<button class="resident ' +
-        (selected === a.id ? "selected" : "") +
-        '" data-agent="' +
-        a.id +
-        '" aria-pressed="' +
-        (selected === a.id) +
-        '">' +
-        avatar(a) +
-        "<span><b>" +
-        esc(a.name) +
-        "</b><small>" +
-        esc(a.role) +
-        " · " +
-        esc(roomById(a.room).name.replace("The ", "")) +
-        '</small></span><span class="resident-dot" style="--c:' +
-        esc(a.color) +
-        '"></span></button>',
+      ([v, l]) =>
+        '<option value="' +
+        esc(v) +
+        '" ' +
+        (v === current ? "selected" : "") +
+        ">" +
+        esc(l) +
+        "</option>",
     )
     .join("");
-  $("rooms").innerHTML = ROOMS.map((r, i) => {
-    const people = state.agents.filter((a) => a.room === r.id);
-    return (
-      '<button class="room ' +
-      (selectedRoom === r.id ? "selected" : "") +
-      '" data-room="' +
-      r.id +
-      '" aria-label="' +
-      esc(r.name) +
-      ", " +
-      people.length +
-      ' residents" aria-pressed="' +
-      (selectedRoom === r.id) +
-      '" style="left:' +
-      r.x +
-      "%;top:" +
-      r.y +
-      "%;width:" +
-      r.w +
-      "%;height:" +
-      r.h +
-      "%;--r:" +
-      r.color +
-      '"><span class="room-number">0' +
-      (i + 1) +
-      " / " +
-      esc(r.tag.toUpperCase()) +
-      "</span><strong>" +
-      esc(r.name) +
-      "</strong><small>" +
-      people.length +
-      " " +
-      (people.length === 1 ? "resident" : "residents") +
-      '</small><span class="tokens">' +
-      (people.length
-        ? people
-            .slice(0, 4)
-            .map(
-              (a) =>
-                '<span title="' +
-                esc(a.name) +
-                '" class="token ' +
-                (selected === a.id ? "selected" : "") +
-                '" style="--c:' +
-                esc(a.color) +
-                '">' +
-                esc(a.initials) +
-                "</span>",
-            )
-            .join("") +
-          (people.length > 4
-            ? '<span class="empty-room">+' + (people.length - 4) + "</span>"
-            : "")
-        : '<span class="empty-room">— EMPTY —</span>') +
-      "</span></button>"
-    );
-  }).join("");
-  if (selectedRoom) {
-    const room = roomById(selectedRoom);
-    $("room-info").innerHTML =
-      '<span class="small-dot"></span><b>' +
-      esc(room.name) +
-      "</b> · " +
-      esc(room.desc) +
-      " · " +
-      esc(
-        state.agents
-          .filter((a) => a.room === room.id)
-          .map((a) => a.name)
-          .join(", ") || "No residents",
-      );
-  } else
-    $("room-info").innerHTML = state.lastIncident
-      ? '<span class="small-dot"></span><b>Latest anomaly: ' +
-        esc(state.lastIncident.title) +
-        "</b> · " +
-        time(state.lastIncident.tick) +
-        ' <button class="record-link" data-record="' +
-        state.lastIncident.id +
-        '">Inspect ↗</button>'
-      : '<span class="small-dot"></span> Select a room or resident to inspect their location.';
-  const journal = $("journal-list"),
-    old = journal.scrollTop;
-  journal.innerHTML =
-    filteredHistory().slice(-30).reverse().map(renderEntry).join("") ||
-    '<p class="empty">No matching events yet. Advance a turn or introduce an incident.</p>';
-  journal.scrollTop = old;
-  $("play").innerHTML = running
-    ? "Ⅱ <span>Pause world</span>"
-    : "▶ <span>Run world</span>";
-  $("play").disabled =
-    loading || (mode === "server" && (!local?.model || (!running && busy)));
-  $("step").disabled =
-    loading || running || busy || (mode === "server" && !local?.model);
-  $("intervene").disabled = loading || (mode === "server" && (running || busy));
-  $("speed").disabled = mode === "server";
-  $("speed").title =
-    mode === "server"
-      ? "Local runs use a three-second minimum between turns"
-      : "Simulation pace";
-  $("footer-status").textContent =
-    mode === "demo"
-      ? "Local demo · deterministic, no model calls"
-      : (local.model ? providerNames[local.provider] : "Settings") +
-        " · " +
-        (local?.model || "select a model") +
-        " · persistent server";
-  renderAnalysis();
-  if ($("log-dialog").open) renderFullLog();
-  if (local?.run?.error && mode === "server" && local.run.error !== lastError) {
-    lastError = local.run.error;
-    toast("Paused: " + lastError);
+const avatar = (p) =>
+  '<span class="avatar" style="color:' +
+  esc(p.color) +
+  '">' +
+  esc([...p.name][0]) +
+  "</span>";
+const templates = await (await fetch("/api/templates")).json();
+let state,
+  room = "lobby",
+  tab = "place",
+  focused,
+  until = Number(localStorage.getItem("observatory-seen") || 0),
+  previous = "",
+  timer;
+function report(text) {
+  if ($("modal").open) {
+    $("warning").textContent = text;
+    return;
   }
+  $("toast").textContent = text;
+  $("toast").hidden = false;
+  clearTimeout(timer);
+  timer = setTimeout(() => ($("toast").hidden = true), 4800);
 }
-let lastError = null;
-function renderAnalysis() {
-  const a = agentById(state, selected) || state.agents[0],
-    b = $("analysis-body");
-  if (tab === "resident") {
-    b.innerHTML =
-      '<div class="detail-grid"><div><div class="profile-top">' +
-      avatar(a) +
-      "<div><b>" +
-      esc(a.name) +
-      "</b><small>" +
-      esc(a.role) +
-      " · " +
-      esc(roomById(a.room).name) +
-      '</small></div></div><div class="trait">' +
-      esc(a.traits) +
-      "</div><p>" +
-      esc(a.drive) +
-      "</p>" +
-      meter("Energy", a.energy) +
-      meter("Mood", a.mood) +
-      "</div><div><h3>Current belief</h3><p>“" +
-      esc(a.belief) +
-      '”</p><div class="section-label" style="margin-top:18px">Closest connections</div>' +
-      state.agents
-        .filter((x) => x.id !== a.id)
-        .sort(
-          (x, y) =>
-            state.trust[pair(a.id, y.id)] - state.trust[pair(a.id, x.id)],
-        )
-        .slice(0, 3)
-        .map(
-          (x) =>
-            '<div class="mini-meter"><span>' +
-            esc(x.name) +
-            '</span><b style="color:' +
-            ((state.trust[pair(a.id, x.id)] || 0) < 0
-              ? "var(--danger)"
-              : "var(--green)") +
-            '">' +
-            signed(state.trust[pair(a.id, x.id)]) +
-            "</b></div>",
-        )
-        .join("") +
-      "</div><div><h3>Recent personal memories</h3>" +
-      (a.memories
-        .slice(-3)
+async function post(path, body = {}) {
+  const response = await fetch("/api/" + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (!response.ok) throw Error(data.error);
+  return data;
+}
+const action = async (path, body) => {
+  try {
+    await post(path, body);
+    return true;
+  } catch (e) {
+    report(e.message);
+    return false;
+  }
+};
+function page(name) {
+  document.querySelector("main").dataset.page = name;
+  document
+    .querySelectorAll("nav button")
+    .forEach((b) => b.classList.toggle("active", b.dataset.page === name));
+}
+function modal(title, html) {
+  $("title").textContent = title;
+  $("fields").innerHTML = html;
+  $("warning").textContent = "";
+  $("modal").showModal();
+}
+$("close").onclick = () => $("modal").close();
+$("modal").onclose = () => $("fields").replaceChildren();
+function line(l, live = false) {
+  const thought = l.thinking
+    ? "<details><summary>Visible thinking</summary>" +
+      esc(l.thinking) +
+      "</details>"
+    : "";
+  return (
+    '<article class="line ' +
+    esc(l.kind) +
+    '" id="line-' +
+    l.id +
+    '">' +
+    avatar(l) +
+    '<div><div class="row"><strong style="color:' +
+    esc(l.color) +
+    '">' +
+    esc(l.name) +
+    "</strong><small>" +
+    esc(l.role) +
+    "</small><time>" +
+    (live ? "LIVE" : time(l.at)) +
+    "</time></div>" +
+    thought +
+    "<p>" +
+    esc(l.text) +
+    "</p></div></article>"
+  );
+}
+function pin() {
+  const f = $("feed");
+  return f.scrollHeight - f.scrollTop - f.clientHeight < 80;
+}
+function bottom() {
+  $("feed").scrollTop = $("feed").scrollHeight;
+}
+$("latest").onclick = bottom;
+$("feed").onscroll = () => ($("latest").hidden = pin());
+function drawDraft() {
+  const stick = pin(),
+    expanded = $("draft").querySelector("details")?.open;
+  $("draft").innerHTML =
+    state.draft?.room === room ? line(state.draft, true) : "";
+  if (expanded && $("draft").querySelector("details"))
+    $("draft").querySelector("details").open = true;
+  if (stick) bottom();
+}
+function render(force = false) {
+  const s = state,
+    r = s.rooms.find((r) => r.id === room),
+    present = s.cast.filter((p) => p.enabled && p.room === room);
+  const exits = s.rooms.filter(
+    (q) =>
+      q !== r &&
+      s.doors.some((pair) => pair.includes(room) && pair.includes(q.id)),
+  );
+  $("status").textContent =
+    { "Listening to the room": "Reading room", "Budget reached": "At limit" }[
+      s.phase
+    ] || s.phase;
+  $("status").className = s.running ? "live" : "";
+  $("tokens").textContent =
+    (s.estimated ? "≤ " : "") + fmt(s.used) + " / " + fmt(s.budget) + " tokens";
+  $("run").textContent = s.running ? "Pause" : "Start";
+  $("run").disabled = !s.running && s.busy;
+  $("step").disabled = s.running || s.busy;
+  $("notice").hidden = true;
+  if (
+    s.error ||
+    !s.cast.some((p) => p.enabled) ||
+    s.cast.some((p) => p.enabled && (!s.connected[p.provider] || !p.model)) ||
+    s.phase === "Budget reached"
+  ) {
+    $("notice").hidden = false;
+    $("notice").textContent =
+      s.error ||
+      (s.phase === "Budget reached"
+        ? "Next call exceeds budget. Start a new run to continue."
+        : "Open Settings to choose models, or edit the cast to enable a voice.");
+  }
+  $("roomCount").textContent = String(s.rooms.length).padStart(2, "0");
+  $("rooms").innerHTML = s.rooms
+    .map(
+      (q, i) =>
+        '<button class="' +
+        (q === r ? "active" : "") +
+        '" data-room="' +
+        q.id +
+        '"><b>' +
+        String(i + 1).padStart(2, "0") +
+        "</b>" +
+        esc(q.name) +
+        '<span class="muted">' +
+        s.cast.filter((p) => p.enabled && p.room === q.id).length +
+        "</span></button>",
+    )
+    .join("");
+  $("cast").innerHTML = s.cast
+    .map(
+      (p) =>
+        '<button data-person="' +
+        p.id +
+        '" class="' +
+        (p.enabled ? "" : "off") +
+        '" title="' +
+        esc(p.model || "Choose a model") +
+        '">' +
+        avatar(p) +
+        "<div><strong>" +
+        esc(p.name) +
+        "</strong><small>" +
+        esc(p.enabled ? p.role || "Free voice" : "Off") +
+        "</small></div><small>" +
+        (p.room === room
+          ? "✎"
+          : String(s.rooms.findIndex((q) => q.id === p.room) + 1).padStart(
+              2,
+              "0",
+            )) +
+        "</small></button>",
+    )
+    .join("");
+  $("camera").textContent =
+    "CAM " +
+    String(s.rooms.indexOf(r) + 1).padStart(2, "0") +
+    "   /   LEVEL 00";
+  $("roomName").textContent = r.name;
+  $("scene").className = room;
+  $("roomInfo").textContent =
+    present.length +
+    " listening   ·   " +
+    (exits.length
+      ? "Doors to " + exits.map((x) => x.name).join(", ")
+      : "No visible exits");
+  $("message").placeholder = "Speak into " + r.name + "…";
+  const revision = room + ":" + s.seq;
+  if (previous !== revision || force) {
+    const stick = force || !previous || pin();
+    previous = revision;
+    const open = [...$("lines").querySelectorAll("details[open]")].map(
+      (x) => x.closest("article").id,
+    );
+    $("lines").innerHTML =
+      s.lines
+        .filter((l) => l.room === room)
+        .map((l) => line(l))
+        .join("") ||
+      '<div class="note"><p>The lights are humming.</p><small>Start the conversation or leave the first line below.</small></div>';
+    for (const id of open)
+      if ($(id)?.querySelector("details"))
+        $(id).querySelector("details").open = true;
+    $("draft").replaceChildren();
+    if (stick) bottom();
+  }
+  drawDraft();
+  notes();
+}
+function quote(l) {
+  return (
+    '<div class="note"><span class="eyebrow">' +
+    esc(l.name) +
+    " · " +
+    esc(state.rooms.find((r) => r.id === l.room)?.name) +
+    "</span><blockquote>" +
+    esc(l.text) +
+    '</blockquote><button class="link" data-jump="' +
+    l.id +
+    '">Line ' +
+    l.id +
+    " →</button></div>"
+  );
+}
+function notes() {
+  const s = state;
+  document
+    .querySelectorAll("[data-tab]")
+    .forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  $("catchup").innerHTML =
+    "Since you left <span>" + (until && s.seq > until ? "● " : "") + "→</span>";
+  if (tab === "place") {
+    $("notes").innerHTML =
+      s.changes
+        .filter((c) => c.room === room || c.destination === room)
         .reverse()
         .map(
-          (m) =>
-            '<div class="memory"><time>' +
-            time(m.tick) +
-            " · " +
-            esc(m.kind) +
-            "</time>" +
-            esc(m.text) +
-            "</div>",
-        )
-        .join("") || "<p>No memories recorded yet.</p>") +
-      "</div></div>";
-  } else if (tab === "relationships") {
-    const s = worldSummary(state);
-    b.innerHTML =
-      '<p class="muted" style="margin-bottom:12px">' +
-      s.strong +
-      " alliances · " +
-      s.rifts +
-      ' rifts · Trust is changed by actual interactions, not assigned personality scores.</p><div class="relation-grid">' +
-      Object.entries(state.trust)
-        .sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]))
-        .map(([k, v]) => {
-          const [id1, id2] = k.split(":"),
-            p = agentById(state, id1),
-            q = agentById(state, id2);
-          return (
-            '<div class="relation ' +
-            (v > 0 ? "positive" : v < 0 ? "negative" : "") +
+          (c) =>
+            '<div class="note"><span class="eyebrow">' +
+            (c.echo ? "Echo on the wall" : labels[c.kind]) +
+            "</span><p>" +
+            esc(c.text) +
+            "</p><blockquote>" +
+            esc(c.quote) +
+            '</blockquote><button class="link" data-jump="' +
+            c.cause +
             '">' +
-            avatar(p) +
-            avatar(q) +
-            "<span>" +
-            esc(p.name) +
-            " / " +
+            esc(c.name) +
+            " · Line " +
+            c.cause +
+            " →</button></div>",
+        )
+        .join("") ||
+      '<p class="note muted">Watch for new doors, objects and writing on the walls. Each change points back to the words that caused it.</p>';
+  } else if (tab === "archive") {
+    $("notes").innerHTML =
+      s.lines
+        .filter((l) => l.kind === "archive")
+        .reverse()
+        .map(quote)
+        .join("") ||
+      '<p class="note muted">Enable a Note-Taker to collect entries after a stretch of conversation.</p>';
+  } else {
+    const p = s.cast.find((p) => p.id === focused) || s.cast[0];
+    if (!p) {
+      $("notes").textContent = "Add a persona to see memories.";
+      return;
+    }
+    $("notes").innerHTML =
+      '<select id="focus" aria-label="Whose memory">' +
+      options(
+        s.cast.map((q) => [q.id, q.name]),
+        p.id,
+      ) +
+      '</select><div class="note eyebrow">Impressions</div>' +
+      s.cast
+        .filter((q) => q !== p)
+        .map((q) => {
+          const v = p.views[q.id];
+          return (
+            '<div class="note"><strong style="color:' +
+            q.color +
+            '">' +
             esc(q.name) +
-            "</span><b>" +
-            signed(v) +
-            "</b></div>"
+            "</strong><p>" +
+            esc(
+              v && s.turns - v.turn <= 55
+                ? v.text
+                : v
+                  ? "The details have faded."
+                  : "Still getting acquainted.",
+            ) +
+            "</p></div>"
           );
         })
         .join("") +
-      "</div>";
-  } else if (tab === "lore") {
-    b.innerHTML =
-      '<p class="muted" style="margin-bottom:12px">Recorded incidents and resident accounts. Interpretations are not necessarily verified facts.</p><div class="lore-grid">' +
-      (state.lore
-        .map(
+      '<div class="note eyebrow">Recently heard</div>' +
+      s.lines
+        .filter(
           (l) =>
-            '<article class="lore-card"><h3>' +
-            esc(l.title) +
-            "</h3><p>" +
-            esc(l.text) +
-            "</p><small>" +
-            esc(agentName(l.author)) +
-            " · " +
-            time(l.tick) +
-            " · RECORD #" +
-            l.id +
-            "</small></article>",
+            l.heard.includes(p.id) && l.author !== p.id && s.seq - l.id <= 48,
         )
-        .join("") || '<p class="empty">The record is still blank.</p>') +
-      "</div>";
-  } else {
-    const changes = state.history.filter((e) => e.id > lastViewed);
-    const retained =
-      state.history.length && lastViewed < state.history[0].id - 1;
-    b.innerHTML =
-      '<div class="absence-grid"><div><h3 class="section-label">Observation &amp; return</h3><strong>' +
-      changes.length +
-      " new records</strong><p>" +
-      (absenceCount
-        ? "The demo simulated " +
-          absenceCount +
-          " turns on your return from elapsed time. It did not run a model while closed."
-        : mode === "server"
-          ? "The local server continues a bounded run while your browser is closed, as long as the computer stays on."
-          : "Leave a running demo and it will catch up on return, capped at 120 turns.") +
-      "</p>" +
-      (retained
-        ? "<p>Older records were omitted by the 600-entry retention limit.</p>"
-        : "") +
-      '<button class="secondary" id="mark-read">Mark observed</button></div><div class="absence-list">' +
-      (changes.slice().reverse().map(renderEntry).join("") ||
-        '<p class="empty">Nothing new since your last observation marker.</p>') +
-      "</div></div>";
+        .slice(-5)
+        .reverse()
+        .map(quote)
+        .join("");
+    $("focus").onchange = () => {
+      focused = $("focus").value;
+      notes();
+    };
   }
 }
-function signed(n) {
-  return (n > 0 ? "+" : "") + n;
-}
-function meter(name, value) {
-  return (
-    '<div class="mini-meter"><span>' +
-    name +
-    '</span><div class="bar"><i style="width:' +
-    value +
-    '%"></i></div><b>' +
-    value +
-    "%</b></div>"
+function catchup() {
+  const candidates = state.lines.filter((l) => l.author && l.id > until);
+  const score = (l) =>
+    Number(state.changes.some((c) => c.cause === l.id)) * 8 +
+    Number(l.kind === "archive") * 3 +
+    Number(l.text.includes("@")) * 2 +
+    Number(l.text.includes("?")) +
+    Math.min(1, l.text.length / 120);
+  const best = candidates
+    .sort((a, b) => score(b) - score(a))
+    .slice(0, 6)
+    .sort((a, b) => a.id - b.id);
+  modal(
+    "Since you left",
+    best.map(quote).join("") || "<p>No new voices yet.</p>",
   );
+  until = state.seq;
+  notes();
 }
-function doDemoStep() {
-  demoStep(state);
-  persist();
-  render();
-}
-function scheduleDemo() {
-  clearTimeout(timer);
-  if (playing && !document.hidden)
-    timer = setTimeout(() => {
-      doDemoStep();
-      scheduleDemo();
-    }, speed);
-}
-function pauseDemo() {
-  playing = false;
-  clearTimeout(timer);
-  persist();
-  render();
-}
-async function api(path, data) {
-  const options =
-    data === undefined
-      ? {}
-      : {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(data),
-        };
-  const res = await fetch("/api/" + path, {
-    ...options,
-    signal: AbortSignal.timeout(7000),
-  });
-  if (!res.ok) {
-    let error;
-    try {
-      error = (await res.json()).error;
-    } catch {}
-    throw Error(
-      error || "Local service is not available. Start Node with npm start.",
-    );
-  }
-  return res.json();
-}
-function setLocal(r) {
-  local = r;
-  state = validateWorld(r.world);
-  render();
-  if (!document.hidden) markVisit();
-}
-async function localAction(path, data) {
-  loading = true;
-  render();
-  try {
-    setLocal(await api(path, data));
-    return true;
-  } catch (e) {
-    toast(e.message);
-    return false;
-  } finally {
-    loading = false;
-    render();
-  }
-}
-function startPoll() {
-  clearInterval(poll);
-  poll = setInterval(async () => {
-    if (mode !== "server" || loading) return;
-    try {
-      setLocal(await api("state"));
-    } catch (e) {
-      if (lastError !== e.message) {
-        lastError = e.message;
-        toast("Connection lost: " + e.message);
-      }
-    }
-  }, 1100);
-}
-$("play").addEventListener("click", async () => {
-  if (mode === "demo") {
-    playing = !playing;
-    persist();
-    render();
-    scheduleDemo();
-  } else if (local.run.running) {
-    await localAction("pause", {});
-  } else {
-    const turns = Number($("run-budget").value);
-    if (await localAction("run", { turns, delay: 3000 }))
-      toast("Run is bounded to " + turns + " turns.");
-  }
-});
-$("step").addEventListener("click", () =>
-  mode === "demo" ? doDemoStep() : localAction("step", {}),
-);
-$("speed").addEventListener("change", () => {
-  speed = Number($("speed").value);
-  persist();
-  scheduleDemo();
-});
-$("residents").addEventListener("click", (e) => {
-  const item = e.target.closest("[data-agent]");
-  if (!item) return;
-  selected = item.dataset.agent;
-  selectedRoom = agentById(state, selected).room;
-  setTab("resident");
-  render();
-});
-$("rooms").addEventListener("click", (e) => {
-  const item = e.target.closest("[data-room]");
-  if (!item) return;
-  selectedRoom = item.dataset.room;
-  const person = state.agents.find((a) => a.room === selectedRoom);
-  if (person) {
-    selected = person.id;
-    setTab("resident");
-  }
-  render();
-});
-document.querySelector(".journal-filters").addEventListener("click", (e) => {
-  const item = e.target.closest("[data-filter]");
-  if (!item) return;
-  filter = item.dataset.filter;
-  document
-    .querySelectorAll(".filter")
-    .forEach((b) => b.classList.toggle("active", b === item));
-  $("journal-list").scrollTop = 0;
-  render();
-});
-function setTab(t) {
-  tab = t;
-  document
-    .querySelectorAll("[data-tab]")
-    .forEach((b) =>
-      b.setAttribute("aria-selected", String(b.dataset.tab === t)),
-    );
-  renderAnalysis();
-}
-document.querySelector(".tabs").addEventListener("click", (e) => {
-  const item = e.target.closest("[data-tab]");
-  if (item) setTab(item.dataset.tab);
-});
-$("analysis-body").addEventListener("click", (e) => {
-  if (e.target.id === "mark-read") {
-    lastViewed = state.serial;
-    absenceCount = 0;
-    persist();
-    markVisit();
-    renderAnalysis();
-  }
-});
-function renderIncidentOptions() {
-  $("incident-options").innerHTML = EVENTS.map(
-    (e) =>
-      '<button class="event-choice ' +
-      (selectedEvent === e.id ? "selected" : "") +
-      '" aria-pressed="' +
-      (selectedEvent === e.id) +
-      '" type="button" data-event="' +
-      e.id +
-      '"><i>' +
-      e.icon +
-      "</i><span><b>" +
-      esc(e.name) +
-      "</b><small>" +
-      esc(e.text) +
-      "</small></span></button>",
-  ).join("");
-}
-$("intervene").addEventListener("click", () => {
-  if (mode === "demo") pauseDemo();
-  selectedEvent = "door";
-  $("custom-event").value = "";
-  renderIncidentOptions();
-  $("incident-dialog").showModal();
-});
-$("incident-options").addEventListener("click", (e) => {
-  const el = e.target.closest("[data-event]");
-  if (!el) return;
-  selectedEvent = el.dataset.event;
-  $("custom-event").value = "";
-  renderIncidentOptions();
-});
-$("custom-event").addEventListener("input", () => {
-  selectedEvent = null;
-  renderIncidentOptions();
-});
-$("submit-event").addEventListener("click", async () => {
-  const custom = $("custom-event").value.trim();
-  if (!selectedEvent && !custom) {
-    toast("Choose an incident or describe one.");
-    return;
-  }
-  if (mode === "demo") {
-    inject(state, selectedEvent, custom);
-    persist();
-    render();
-  } else if (
-    !(await localAction("incident", { id: selectedEvent, text: custom }))
-  )
-    return;
-  $("incident-dialog").close();
-  toast("Incident recorded. Advance the world to see the response.");
-});
-const provider = $("provider");
-const keyField = $("api-key");
-const endpoint = $("base-url");
-const modelField = $("model-id");
-const modelList = $("model-select");
-const status = $("settings-status");
-let session;
-function reuseKey() {
-  return (
-    !!session?.hasKey &&
-    session.provider === provider.value &&
-    (provider.value !== "custom" || endpoint.value.trim() === session.baseUrl)
-  );
-}
-function settingsPayload() {
-  return {
-    provider: provider.value,
-    baseUrl: endpoint.value.trim(),
-    apiKey: keyField.value.trim(),
-    reuseKey: reuseKey(),
-    model: modelField.value.trim(),
-  };
-}
-function resetModels() {
-  modelList.hidden = true;
-  modelList.replaceChildren();
-  modelField.value = "";
-  status.textContent = "";
-}
-function refreshProvider() {
-  resetModels();
-  const ollama = provider.value === "ollama";
-  const custom = provider.value === "custom";
-  $("endpoint-group").hidden = !custom;
-  $("key-group").hidden = ollama;
-  $("key-label").textContent = custom ? "API key (optional)" : "API key";
-  keyField.value = "";
-  keyField.placeholder = reuseKey()
-    ? "Using session key · enter to replace"
-    : "";
-  modelField.readOnly = ollama;
-  modelField.placeholder = ollama
-    ? "Load installed models first"
-    : "Enter model ID or load models";
-  if (
-    session?.provider === provider.value &&
-    (!custom || endpoint.value === session.baseUrl)
-  )
-    modelField.value = session.model;
-}
-provider.onchange = refreshProvider;
-endpoint.oninput = refreshProvider;
-keyField.oninput = () => {
-  modelList.hidden = true;
-  modelList.replaceChildren();
-  status.textContent = "";
-};
-modelList.onchange = () => {
-  modelField.value = modelList.value;
-};
-$("settings-dialog").addEventListener("close", () => {
-  keyField.value = "";
-});
-$("settings").addEventListener("click", async () => {
-  confirmReset = false;
-  $("reset").textContent = "Reset current world";
-  $("settings-dialog").showModal();
-  $("model-config").hidden = true;
-  status.textContent = "Checking model service…";
-  try {
-    session = await api("state");
-    provider.value = session.provider;
-    endpoint.value = session.baseUrl || "";
-    refreshProvider();
-    $("model-config").hidden = false;
-    $("disconnect").hidden = !session.model;
-    if (session.model)
-      status.textContent =
-        "Server using " +
-        providerNames[session.provider] +
-        " · " +
-        session.model;
-  } catch {
-    status.textContent =
-      "For model access, run npm start in civilization/ and open the server URL.";
-  }
-});
-async function configure(action) {
-  $("model-config").disabled = true;
-  $("demo-mode").disabled = true;
-  status.textContent =
-    action === "models" ? "Loading models…" : "Updating settings…";
-  try {
-    const r = await api(
-      action,
-      action === "disconnect" ? {} : settingsPayload(),
-    );
-    if (action === "models") {
-      if (!r.models.length) throw Error("No models found.");
-      modelList.replaceChildren(...r.models.map((n) => new Option(n, n)));
-      if (provider.value !== "ollama" && !r.models.includes(modelField.value)) {
-        modelList.prepend(new Option("Choose a chat model", ""));
-        modelList.value = "";
-      }
-      modelList.hidden = false;
-      if (r.models.includes(modelField.value))
-        modelList.value = modelField.value;
-      modelField.value = modelList.value;
-      status.textContent =
-        "Choose a chat model that can return JSON, then select Use model.";
-      return;
-    }
-    session = r;
-    keyField.value = "";
-    $("disconnect").hidden = !r.model;
-    if (action === "disconnect") {
-      provider.value = "ollama";
-      endpoint.value = "";
-      refreshProvider();
-      if (mode === "server") setLocal(r);
-      status.textContent = "Disconnected. Session key cleared.";
-      return;
-    }
-    if (mode === "demo") {
-      pauseDemo();
-      persist();
-    }
-    mode = "server";
-    store("infinite-backrooms.v2.mode", mode);
-    local = r;
-    state = validateWorld(r.world);
-    loadMarker();
-    startPoll();
-    render();
-    endpoint.value = r.baseUrl || "";
-    keyField.placeholder = r.hasKey
-      ? "Using session key · enter to replace"
-      : "";
-    status.textContent =
-      providerNames[r.provider] +
-      " · " +
-      r.model +
-      " selected. Try One turn to test it.";
-  } catch (e) {
-    status.textContent =
-      e.message +
-      (action === "models" && provider.value !== "ollama"
-        ? " You can also enter a model ID manually."
-        : "");
-  } finally {
-    $("model-config").disabled = false;
-    $("demo-mode").disabled = false;
-  }
-}
-$("load-models").onclick = () => configure("models");
-$("configure-model").onclick = () => configure("config");
-$("disconnect").onclick = () => configure("disconnect");
-$("demo-mode").addEventListener("click", async () => {
-  if (mode === "server" && (local?.run?.running || local?.run?.busy)) {
-    $("settings-status").textContent =
-      "Pause the local world and wait for the turn to stop first.";
-    return;
-  }
-  if (mode === "server" && local?.provider !== "ollama") {
-    await configure("disconnect");
-    if (local.model) return;
-  }
-  keyField.value = "";
-  clearInterval(poll);
-  mode = "demo";
-  store("infinite-backrooms.v2.mode", "demo");
-  local = null;
-  const saved = get(KEY);
-  try {
-    state = validateWorld(saved.world);
-  } catch {
-    state = demoWorld();
-  }
-  playing = false;
-  loadMarker();
-  render();
-  $("settings-status").textContent = "Demo mode active. No model calls.";
-});
-$("export").addEventListener("click", () => {
-  const blob = new Blob([JSON.stringify(state, null, 2)], {
-    type: "application/json",
-  });
-  const u = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = u;
-  a.download =
-    "backrooms-" +
-    (local?.provider || mode) +
-    "-day-" +
-    dayOf(state.tick) +
-    ".json";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(u), 5000);
-  toast("World snapshot exported.");
-});
-$("import").addEventListener("click", () => {
-  if (mode !== "demo") {
-    toast("Switch to demo mode to import a demo snapshot.");
-    return;
-  }
-  $("import-file").click();
-});
-$("import-file").addEventListener("change", async () => {
-  const file = $("import-file").files?.[0];
-  if (!file) return;
-  try {
-    if (file.size > 2_000_000) throw Error("Snapshot is too large");
-    const next = validateWorld(JSON.parse(await file.text()));
-    if (next.mode !== "demo")
-      throw Error("Only demo snapshots can be imported here");
-    pauseDemo();
-    state = next;
-    lastViewed = state.serial;
-    persist();
-    render();
-    toast("World snapshot restored.");
-  } catch (e) {
-    toast(e.message);
-  } finally {
-    $("import-file").value = "";
-  }
-});
-$("reset").addEventListener("click", async () => {
-  if (!confirmReset) {
-    confirmReset = true;
-    $("reset").textContent = "Confirm reset (erases current world)";
-    return;
-  }
-  if (mode === "demo") {
-    pauseDemo();
-    state = makeWorld(Date.now());
-    lastViewed = 0;
-    absenceCount = 0;
-    persist();
-    render();
-  } else if (!(await localAction("reset", {}))) return;
-  else {
-    lastViewed = 0;
-    absenceCount = 0;
-  }
-  confirmReset = false;
-  $("reset").textContent = "Reset current world";
-  toast("A new colony has begun.");
-});
-function renderFullLog() {
-  const q = $("log-search").value.toLowerCase().trim();
-  const entries = state.history.filter((e) =>
-    [e.text, e.title, e.kind, agentName(e.actor), roomById(e.room)?.name]
-      .join(" ")
-      .toLowerCase()
-      .includes(q),
-  );
-  $("full-log-list").innerHTML =
-    entries.slice().reverse().map(renderEntry).join("") ||
-    '<p class="empty">No matching records.</p>';
-}
-$("full-log").addEventListener("click", () => {
-  $("log-search").value = "";
-  renderFullLog();
-  $("log-dialog").showModal();
-});
-$("log-search").addEventListener("input", renderFullLog);
+$("catchup").onclick = catchup;
 document.addEventListener("visibilitychange", () => {
+  if (!state) return;
   if (document.hidden) {
-    hiddenAt = Date.now();
-    clearTimeout(timer);
-    persist();
-    markVisit();
-  } else if (mode === "demo" && playing && hiddenAt) {
-    lastViewed = state.serial;
-    const turns = Math.min(
-      120,
-      Math.max(0, Math.floor((Date.now() - hiddenAt) / speed)),
-    );
-    for (let i = 0; i < turns; i++) demoStep(state);
-    absenceCount = turns;
-    hiddenAt = null;
-    playing = false;
-    persist();
-    render();
-    if (turns)
-      toast("While away: " + turns + " simulated turns. See Since you left.");
-  }
+    until = state.seq;
+    localStorage.setItem("observatory-seen", until);
+  } else notes();
 });
 window.addEventListener("pagehide", () => {
-  persist();
-  markVisit();
+  if (state && !document.hidden)
+    localStorage.setItem("observatory-seen", state.seq);
 });
-document.addEventListener("click", (e) => {
-  const button = e.target.closest("[data-record]");
-  if (!button) return;
-  const record = state.history.find(
-    (r) => r.id === Number(button.dataset.record),
-  );
-  if (!record) {
-    toast("This record has aged out of the chronicle.");
-    return;
+document.onclick = (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const d = b.dataset;
+  if (d.page) {
+    page(d.page);
+    if (d.page === "center") bottom();
   }
-  if ($("log-dialog").open) $("log-dialog").close();
-  $("record-title").textContent =
-    "Record #" + record.id + " · " + label(record);
-  $("record-body").innerHTML =
-    '<p class="record-text">' +
-    esc(record.text) +
-    '</p><p class="muted">' +
-    time(record.tick) +
-    " · " +
-    esc(roomById(record.room)?.name) +
-    " · " +
-    esc(record.source || "observer") +
-    '</p><h3 class="section-label" style="margin-top:18px">Recorded witnesses</h3><p>' +
-    esc(
-      (record.witnesses || [record.actor].filter(Boolean))
-        .map(agentName)
-        .join(", ") || "Observer",
+  if (d.tab) {
+    tab = d.tab;
+    notes();
+  }
+  if (d.room) {
+    room = d.room;
+    page("center");
+    render(true);
+  }
+  if (d.person) persona(state.cast.find((p) => p.id === d.person));
+  if (d.jump) {
+    const l = state.lines.find((l) => l.id === Number(d.jump));
+    if (!l) {
+      const c = state.changes.find((item) => item.cause === Number(d.jump));
+      if (c)
+        modal(
+          "Line " + c.cause + " · " + c.name,
+          "<blockquote>" +
+            esc(c.quote) +
+            "</blockquote><p>" +
+            esc(labels[c.kind]) +
+            " · " +
+            esc(c.text) +
+            "</p>",
+        );
+      else report("Older line available in the JSON export.");
+      return;
+    }
+    $("modal").close();
+    room = l.room;
+    page("center");
+    render(true);
+    const el = $("line-" + l.id);
+    el.scrollIntoView({ block: "center" });
+    el.classList.add("flash");
+    setTimeout(() => el.classList.remove("flash"), 2500);
+  }
+};
+function modelFields(p) {
+  return (
+    '<label>Provider<select id="provider">' +
+    options(
+      templates.providers.map((k) => [k, names[k]]),
+      p.provider,
     ) +
-    '</p><h3 class="section-label" style="margin-top:18px">World state changes</h3>' +
-    (Array.isArray(record.effects) && record.effects.length
-      ? record.effects
-          .map(
-            (f) =>
-              '<div class="effect"><span>' +
-              esc(f.label) +
-              "</span><b>" +
-              esc(f.before) +
-              " → " +
-              esc(f.after) +
-              "</b></div>",
-          )
-          .join("")
-      : '<p class="muted">' +
-        esc(
-          record.detail || "Narrative observation; no numeric state change.",
-        ) +
-        "</p>") +
-    (record.kind === "move"
-      ? '<div class="effect"><span>Location</span><b>' +
-        esc(roomById(record.from)?.name) +
-        " → " +
-        esc(roomById(record.room)?.name) +
-        "</b></div>"
-      : "");
-  $("record-dialog").showModal();
-});
-render();
-persist();
-if (["ollama", "server"].includes(get("infinite-backrooms.v2.mode"))) {
-  api("state")
-    .then((r) => {
-      mode = "server";
-      state = validateWorld(r.world);
-      local = r;
-      loadMarker();
-      startPoll();
-      render();
-    })
-    .catch(() => {});
-}
-if (absenceCount)
-  toast(
-    "While away: " + absenceCount + " simulated turns. See Since you left.",
+    '</select></label><div id="credentials"></div><label>Model ID<input id="model" autocomplete="off" maxlength="180" value="' +
+    esc(p.model) +
+    '" placeholder="Enter ID or load models"></label><div class="row"><button id="load">Load models</button><select hidden id="models" aria-label="Available models"></select></div>'
   );
+}
+function credentials() {
+  const provider = $("provider").value;
+  return {
+    provider,
+    apiKey: $("key")?.value.trim() || "",
+    baseUrl: $("url")?.value.trim() || state.connected[provider]?.baseUrl,
+    reuseKey: true,
+    model: $("model").value.trim(),
+  };
+}
+function modelSetup(settings) {
+  function fields() {
+    const provider = $("provider").value,
+      c = state.connected[provider];
+    $("models").hidden = true;
+    $("warning").textContent = "";
+    $("credentials").innerHTML =
+      settings && provider !== "ollama"
+        ? (provider === "custom"
+            ? '<label>Trusted API base URL<input id="url" placeholder="https://example.com/v1" value="' +
+              esc(c?.baseUrl) +
+              '"></label>'
+            : "") +
+          "<label>API key" +
+          (provider === "custom" ? " (optional)" : "") +
+          '<input id="key" type="password" autocomplete="off" placeholder="' +
+          (c?.key ? "Session key in use" : "Enter API key") +
+          '"></label>'
+        : "";
+    if ($("url"))
+      $("url").oninput = () => {
+        $("key").value = "";
+        $("key").placeholder = "Enter API key";
+        $("models").hidden = true;
+      };
+    if ($("disconnect")) $("disconnect").hidden = !c || provider === "ollama";
+  }
+  fields();
+  $("provider").onchange = () => {
+    $("model").value = "";
+    fields();
+  };
+  $("load").onclick = async () => {
+    const button = $("load"),
+      list = $("models");
+    button.disabled = true;
+    $("warning").textContent = "";
+    try {
+      const { models } = await post("models", credentials());
+      if (!models.length) throw Error("No models found.");
+      list.innerHTML = options(
+        [["", "Choose a model"], ...models.map((id) => [id, id])],
+        $("model").value,
+      );
+      list.hidden = false;
+      list.onchange = () => ($("model").value = list.value);
+    } catch (e) {
+      report(e.message + " You can enter the ID manually.");
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+function settings() {
+  const p = state.cast[0] || { provider: "ollama", model: "" };
+  modal(
+    "Settings",
+    "<p>Connections are shared by this local server. Keys stay in memory. Remote models receive conversation context and can incur charges while this tab is closed.</p>" +
+      modelFields(p) +
+      '<label><input type="checkbox" id="apply" ' +
+      (state.cast.every((q) => !q.model) ? "checked" : "") +
+      '> Use this model for the entire cast</label><p>Leave unchecked to save a connection for individual personas. Only provider-supplied visible thinking appears.</p><div class="row"><button class="gold" id="save">Save connection</button><button id="disconnect">Disconnect</button></div>',
+  );
+  modelSetup(true);
+  $("save").onclick = async () => {
+    if (
+      await action("config", { ...credentials(), applyAll: $("apply").checked })
+    )
+      $("modal").close();
+  };
+  $("disconnect").onclick = async () => {
+    if (await action("disconnect", { provider: $("provider").value }))
+      $("modal").close();
+  };
+}
+function persona(p) {
+  const first = state.cast[0],
+    q = p || {
+      name: "",
+      role: "",
+      instructions: "",
+      room,
+      enabled: true,
+      color: "#ebc876",
+      provider: first?.provider || "ollama",
+      model: first?.model || "",
+    };
+  modal(
+    p ? "Edit persona" : "Add persona",
+    '<div class="row"><label>Name<input id="name" maxlength="36" value="' +
+      esc(q.name) +
+      '"></label><label>Colour<input type="color" id="color" value="' +
+      q.color +
+      '"></label></div><label>Role or custom title<input list="roles" id="role" maxlength="70" value="' +
+      esc(q.role) +
+      '"><datalist id="roles">' +
+      options(Object.keys(templates.roles).map((k) => [k, k])) +
+      '</datalist></label><small id="description"></small><label>Extra instructions<textarea id="instructions" rows="3" maxlength="1600">' +
+      esc(q.instructions) +
+      '</textarea></label><label>Room<select id="room">' +
+      options(
+        state.rooms.map((r) => [r.id, r.name]),
+        q.room,
+      ) +
+      "</select></label>" +
+      modelFields(q) +
+      '<label><input id="enabled" type="checkbox" ' +
+      (q.enabled ? "checked" : "") +
+      '> Listening and speaking</label><div class="row"><button class="gold" id="save">Save persona</button>' +
+      (p ? '<button class="danger" id="remove">Remove</button>' : "") +
+      "</div>",
+  );
+  modelSetup(false);
+  $("role").oninput = () =>
+    ($("description").textContent = Object.hasOwn(
+      templates.roles,
+      $("role").value,
+    )
+      ? templates.roles[$("role").value]
+      : "Custom role");
+  $("role").oninput();
+  $("save").onclick = async () => {
+    const body = { id: q.id, enabled: $("enabled").checked };
+    for (const k of [
+      "name",
+      "color",
+      "role",
+      "room",
+      "instructions",
+      "provider",
+      "model",
+    ])
+      body[k] = $(k).value;
+    if (await action("edit", body)) $("modal").close();
+  };
+  if (p)
+    $("remove").onclick = async () => {
+      if (await action("remove", { id: p.id })) $("modal").close();
+    };
+}
+$("settings").onclick = settings;
+$("add").onclick = () => persona();
+$("presets").onclick = () => {
+  modal(
+    "Quick-start casts",
+    '<p>Replace the cast and their private impressions. Keep the room history and use the first persona’s model.</p><p>Roundtable · Guide, Chronicle, Sage, Eureka, Socrates</p><p>Open circle · Sage, Eureka, Quill, Bright, Quest</p><div class="row">' +
+      templates.casts.map((c) => "<button>" + c + "</button>").join("") +
+      "</div>",
+  );
+  $("fields")
+    .querySelectorAll("button")
+    .forEach(
+      (b) =>
+        (b.onclick = async () => {
+          if (await action("preset", { name: b.textContent }))
+            $("modal").close();
+        }),
+    );
+};
+let budget;
+$("tokens").onclick = () => {
+  modal(
+    "Run budget",
+    "<p>All calls count, including room changes and memories. The server reserves input bytes plus framing and the maximum reply before each call. Missing usage and interrupted requests keep this estimate.</p><p>Lifetime usage including estimates · " +
+      fmt(state.total) +
+      '</p><label>Tokens per new run<input type="number" id="budget" min="256" max="10000000" value="' +
+      budget +
+      '"></label><p>Start and One turn each begin a new budget. Pause stops pending generation.</p><button class="gold" id="save">Set budget</button>',
+  );
+  $("save").onclick = () => {
+    if (!$("budget").reportValidity() || !$("budget").value) return;
+    budget = Number($("budget").value);
+    $("modal").close();
+    $("tokens").textContent = fmt(budget) + " next run";
+  };
+};
+$("run").onclick = () =>
+  state.running ? action("pause") : action("run", { budget });
+$("step").onclick = () => action("step", { budget });
+$("message").onkeydown = (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    $("speak").requestSubmit();
+  }
+};
+$("speak").onsubmit = async (e) => {
+  e.preventDefault();
+  if (
+    await action("say", {
+      room,
+      text: $("message").value,
+      event: $("kind").value === "event",
+    })
+  ) {
+    $("message").value = "";
+    bottom();
+  }
+};
+const source = new EventSource("/api/events");
+source.addEventListener("state", (event) => {
+  const first = !state;
+  state = JSON.parse(event.data);
+  budget ??= state.budget;
+  render(first);
+  if (first && until > state.seq) until = 0;
+});
+source.addEventListener("draft", (event) => {
+  state.draft = JSON.parse(event.data);
+  drawDraft();
+});
+source.onerror = () => {
+  $("status").textContent = "Reconnecting";
+};

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { connection, generate, listModels } from "../providers.mjs";
+import { connection, stream, listModels } from "../providers.mjs";
 
 const messages = [
   { role: "system", content: "rules" },
@@ -20,22 +20,44 @@ for (const [provider, root] of Object.entries({
     });
     const claude = provider === "anthropic";
     const calls = [];
-    const content = '{"type":"reflect","text":"Thinking"}';
     t.mock.method(globalThis, "fetch", async (url, options) => {
       calls.push({ url, options });
-      return Response.json(
-        !options.body
-          ? { data: [{ id: "test-model" }] }
-          : claude
-            ? { content: [{ type: "text", text: content }] }
-            : { choices: [{ message: { content } }] },
+      if (!options.body) return Response.json({ data: [{ id: "test-model" }] });
+      const rows = claude
+        ? [
+            { type: "message_start", message: { usage: { input_tokens: 10 } } },
+            {
+              type: "content_block_delta",
+              delta: { type: "thinking_delta", thinking: "Visible" },
+            },
+            {
+              type: "content_block_delta",
+              delta: { type: "text_delta", text: "Hello" },
+            },
+            { type: "message_delta", usage: { output_tokens: 2 } },
+            { type: "message_stop" },
+          ]
+        : [
+            { choices: [{ delta: { content: "Hello" } }] },
+            { usage: { prompt_tokens: 10, completion_tokens: 2 } },
+          ];
+      return new Response(
+        rows.map((obj) => "data: " + JSON.stringify(obj) + "\n\n").join("") +
+          "data: [DONE]\n\n",
       );
     });
     assert.deepEqual(await listModels(config), ["test-model"]);
-    assert.equal(
-      await generate(config, "test-model", messages, AbortSignal.timeout(1000)),
-      content,
+    const reply = await stream(
+      config,
+      "test-model",
+      ["rules", "world"],
+      128,
+      AbortSignal.timeout(1000),
+      () => {},
     );
+    assert.equal(reply.text, "Hello");
+    assert.equal(reply.usage, 12);
+    assert.equal(reply.thinking, claude ? "Visible" : "");
     assert.deepEqual(
       calls.map((c) => c.url),
       [root + "/models", root + (claude ? "/messages" : "/chat/completions")],
@@ -67,7 +89,7 @@ test("credentials are bound to one provider and one base URL", () => {
       .apiKey,
     "",
   );
-  for (const provider of ["openai", "anthropic", "unknown"])
+  for (const provider of ["unknown"])
     assert.throws(() => connection({ provider, reuseKey: true }, current));
   for (const baseUrl of [
     "http://example.test",
@@ -87,4 +109,57 @@ test("provider errors never echo raw upstream diagnostics", async (t) => {
   await assert.rejects(listModels(connection({ provider: "openai", apiKey })), {
     message: "Provider HTTP 401. Check API key and permissions.",
   });
+});
+test("custom UTF-8 stream handles split frames and missing usage without inventing thinking", async (t) => {
+  const bytes = new TextEncoder().encode(
+    'data: {"choices":[{"delta":{"content":"The door…"}}]}\n\ndata: [DONE]\n\n',
+  );
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            for (const b of bytes) controller.enqueue(Uint8Array.of(b));
+            controller.close();
+          },
+        }),
+      ),
+  );
+  const cfg = connection({
+    provider: "custom",
+    baseUrl: "http://localhost:4321/v1",
+  });
+  const result = await stream(
+    cfg,
+    "chat",
+    ["prompt", "content"],
+    64,
+    AbortSignal.timeout(1000),
+    () => {},
+  );
+  assert.deepEqual(result, { text: "The door…", thinking: "", usage: null });
+});
+test("Anthropic environment credential is confined to Anthropic", () => {
+  const before = process.env.ANTHROPIC_API_KEY;
+  try {
+    process.env.ANTHROPIC_API_KEY = "fixture-anthropic";
+    const config = connection({ provider: "anthropic" });
+    assert.equal(config.apiKey, "fixture-anthropic");
+    assert.equal(
+      connection(
+        {
+          provider: "custom",
+          baseUrl: "https://example.test/v1",
+          reuseKey: true,
+        },
+        config,
+      ).apiKey,
+      "",
+    );
+  } finally {
+    if (before === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = before;
+  }
 });

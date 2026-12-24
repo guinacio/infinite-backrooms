@@ -1,191 +1,90 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
-import { spawn } from "node:child_process";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function waitFor(fn, ms = 11000) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    try {
-      const v = await fn();
-      if (v) return v;
-    } catch {}
-    await sleep(25);
-  }
-  throw Error("Timed out");
-}
-async function listen(server) {
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  return server.address().port;
-}
-test("local service: real HTTP path, mock Ollama, validation, limits, cancel and restart", async (t) => {
-  let response = {
-      type: "reflect",
-      text: "I reviewed my memories.",
-      belief: "Observation requires patience.",
-    },
-    delay = 0,
-    requests = 0,
-    lastPrompt;
-  const mock = createServer(async (req, res) => {
-    res.setHeader("Content-Type", "application/json");
-    if (req.url === "/api/tags")
-      return res.end(
-        JSON.stringify({
-          models: [
-            { name: "fixture:latest", size: 1024 },
-            { name: "fixture:cloud", size: 1 },
-            { name: "remote:alias", size: 1, remote_host: "elsewhere" },
-          ],
-        }),
-      );
-    let body = "";
-    for await (const b of req) body += b;
-    if (req.url === "/v1/models")
-      return res.end(JSON.stringify({ data: [{ id: "fixture-chat" }] }));
-    if (req.url === "/v1/chat/completions") {
-      if (req.headers.authorization !== "Bearer test-session-secret") {
-        res.writeHead(401);
-        return res.end("Invalid credentials");
-      }
-      return res.end(
-        JSON.stringify({
-          choices: [
-            {
-              message: {
-                content: "```json\n" + JSON.stringify(response) + "\n```",
-              },
-            },
-          ],
-        }),
-      );
-    }
-    requests++;
-    lastPrompt = JSON.parse(body);
-    await sleep(delay);
-    res.end(JSON.stringify({ message: { content: JSON.stringify(response) } }));
-  });
-  const mockPort = await listen(mock);
-  const temp = createServer();
-  const port = await listen(temp);
-  await new Promise((r) => temp.close(r));
-  const data = await mkdtemp(join(tmpdir(), "backrooms-test-"));
-  let child;
-  t.after(async () => {
-    child?.kill();
-    mock.closeAllConnections();
-    mock.close();
-    await rm(data, { recursive: true, force: true });
-  });
-  const url = "http://127.0.0.1:" + port;
-  const get = async (endpoint) =>
-    (await fetch(url + "/api/" + endpoint)).json();
-  const post = async (endpoint, input = {}, origin = url) => {
-    const r = await fetch(url + "/api/" + endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Origin: origin },
-      body: JSON.stringify(input),
-    });
-    return { status: r.status, body: await r.json() };
-  };
-  async function start() {
-    child = spawn(process.execPath, ["server.mjs"], {
-      cwd: new URL("..", import.meta.url),
-      env: {
-        ...process.env,
-        PORT: String(port),
-        OLLAMA_URL: "http://127.0.0.1:" + mockPort,
-        BACKROOMS_DATA: data,
-      },
-      stdio: "ignore",
-    });
-    await waitFor(async () => {
-      const r = await get("state");
-      return r.world;
-    });
-  }
-  await start();
-  assert.deepEqual((await get("models")).models, ["fixture:latest"]);
-  assert.equal((await post("config", { model: "fixture:cloud" })).status, 400);
+import { fixture, waitFor } from "./fixture.mjs";
+const config = { provider: "ollama", model: "fixture", applyAll: true };
+test("SSE, cancellation, live edits, room isolation, token exhaustion and restart", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
   assert.equal(
-    (await post("config", { model: "fixture:latest" }, "https://evil.test"))
-      .status,
+    (await f.post("config", config, "https://evil.test")).status,
     403,
   );
-  assert.equal((await post("config", { model: "fixture:latest" })).status, 200);
-  assert.equal((await post("run", { turns: 121 })).status, 400);
-  assert.equal((await post("step")).status, 200);
-  await waitFor(async () => {
-    const r = await get("state");
-    return r.world.tick === 1 && !r.run.busy;
-  });
-  assert.equal(requests, 1);
-  assert.equal(lastPrompt.format, "json");
-  assert.equal(lastPrompt.stream, false);
-  assert.equal(JSON.parse(lastPrompt.messages[1].content).resident.id, "atlas");
-  assert.equal(
-    (await get("state")).world.agents[0].belief,
-    "Observation requires patience.",
+  await f.post("config", config);
+  await f.post("say", { text: "secret-room", room: "pool", event: true });
+  const feed = await fetch(f.url + "/api/events");
+  const reader = feed.body.pipeThrough(new TextDecoderStream()).getReader();
+  f.block = true;
+  await f.post("run", { budget: 20000 });
+  let events = "";
+  while (!events.includes("Visible thought"))
+    events += (await reader.read()).value;
+  assert.match(events, /event: draft/);
+  await reader.cancel();
+  await f.post("pause");
+  await waitFor(async () => f.cancelled && !(await f.state()).busy);
+  assert.equal((await f.state()).turns, 0);
+  await f.post("run", { budget: 40000 });
+  await waitFor(async () => (await f.state()).draft?.thinking);
+  const person = { ...(await f.state()).cast[0], id: undefined, name: "River" };
+  await f.post("edit", person);
+  await waitFor(() => f.cancelled >= 2);
+  let river = (await f.state()).cast.at(-1);
+  assert.equal(river.name, "River");
+  await f.post("edit", { ...river, role: "Artist", enabled: false });
+  assert.equal((await f.state()).cast.at(-1).role, "Artist");
+  await f.post("remove", { id: river.id });
+  assert.equal((await f.state()).cast.length, 5);
+  assert.ok((await f.state()).running);
+  await f.post("pause");
+  await waitFor(async () => !(await f.state()).busy);
+  f.block = false;
+  await f.post("run", { budget: 3400 });
+  await waitFor(
+    async () => !(await f.state()).busy && !(await f.state()).running,
   );
-  response = { type: "move", target: "unknown", text: "Invalid" };
-  await post("step");
-  await waitFor(async () => {
-    const r = await get("state");
-    return r.run.error && !r.run.busy;
-  });
-  assert.equal((await get("state")).world.tick, 1);
-  response = { type: "reflect", text: "Thinking again." };
-  await post("run", { turns: 2, delay: 3000 });
-  await waitFor(async () => {
-    const r = await get("state");
-    return r.world.tick === 3 && !r.run.running && !r.run.busy;
-  });
-  assert.equal((await get("state")).run.remaining, 0);
-  delay = 1000;
-  await post("run", { turns: 2 });
-  await waitFor(async () => {
-    const r = await get("state");
-    return r.run.busy;
-  });
-  await post("pause");
-  await waitFor(async () => !(await get("state")).run.busy);
-  assert.equal((await get("state")).world.tick, 3);
-  await post("incident", { id: "blackout" });
-  assert.equal((await get("state")).world.lastIncident.title, "Lights out");
-  const exit = new Promise((r) => child.once("exit", r));
-  child.kill();
-  await exit;
-  await start();
-  const restored = await get("state");
-  assert.equal(restored.world.tick, 3);
-  assert.equal(restored.world.lastIncident.title, "Lights out");
-  assert.equal(restored.model, "fixture:latest");
-  assert.equal(restored.run.running, false);
-
-  const config = {
+  const s = await f.state();
+  assert.equal(s.phase, "Budget reached");
+  assert.ok(s.used <= 3400 && s.turns > 0);
+  assert.ok(
+    f.requests.every((r) => !JSON.stringify(r).includes("secret-room")),
+  );
+  assert.ok(s.changes.length);
+  await f.post("config", {
     provider: "custom",
-    baseUrl: "http://127.0.0.1:" + mockPort + "/v1",
-    apiKey: "test-session-secret",
-    model: "fixture-chat",
-  };
-  assert.deepEqual((await post("models", config)).body.models, [
-    "fixture-chat",
-  ]);
-  const selected = await post("config", config);
-  assert.equal(selected.status, 200);
-  assert.ok(!JSON.stringify(selected.body).includes(config.apiKey));
-  await post("step");
-  await waitFor(async () => (await get("state")).world.tick === 4);
-  const snapshot = await get("state");
-  assert.equal(snapshot.world.history.at(-1).source, "custom");
-  assert.ok(!JSON.stringify(snapshot).includes(config.apiKey));
-  const saved = await readFile(join(data, "world.json"), "utf8");
-  assert.ok(!saved.includes(config.apiKey));
-  assert.ok(!saved.includes(config.baseUrl));
-  assert.equal(JSON.parse(saved).model, "");
-  assert.equal((await post("disconnect")).body.hasKey, false);
-  assert.equal((await post("step")).status, 400);
+    baseUrl: "https://example.test/v1",
+    apiKey: "fixture-secret",
+  });
+  const dump = await (await fetch(f.url + "/api/export")).text();
+  assert.ok(!dump.includes("fixture-secret"));
+  assert.ok(JSON.parse(dump).transcript.length >= 2);
+  await f.stop();
+  await f.start();
+  const restored = await f.state();
+  assert.deepEqual(restored.lines, s.lines);
+  assert.equal(restored.running, false);
+  assert.ok(!restored.connected.custom);
+});
+test("long unattended HTTP mock run retains distinct directed impressions and archive", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  await f.post("config", config);
+  await f.post("run", { budget: 200000 });
+  await waitFor(async () => {
+    const s = await f.state();
+    if (s.error) throw Error(s.error);
+    return s.turns >= 125;
+  }, 35000);
+  await f.post("pause");
+  const s = await f.state();
+  assert.equal(s.running, false);
+  assert.ok(s.lines.some((l) => l.kind === "archive"));
+  const views = s.cast.flatMap((p) =>
+    Object.values(p.views).map((v) => v.text),
+  );
+  assert.ok(new Set(views).size >= 8);
+  assert.ok(
+    views.some((x) => x.includes("fond")) &&
+      views.some((x) => x.includes("wary")),
+  );
+  assert.ok(s.cast.every((p) => Object.keys(p.views).length > 0));
 });
