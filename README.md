@@ -4,7 +4,7 @@
 
 Give a locksmith, a ticket inspector and a sound artist one ticket marked *ADMIT TWO*. Leave them alone. Who gets left behind? Who starts doubting the ticket? What happens when the building takes them literally?
 
-[Quick start](#quick-start) · [Connect a model](#connect-a-model) · [Field guide](civilization/README.md) · [Original Streamlit app](STREAMLIT.md)
+[Quick start](#quick-start) · [Connect a model](#connect-a-model) · [Field guide](civilization/README.md)
 
 ![The Observatory showing Nell’s message in Long Hall and the room it opened in the Place panel](civilization/docs/west-door.png)
 
@@ -77,8 +77,6 @@ The server restarts paused. Its rolling snapshot lives in `civilization/data/obs
 | [civilization/public](civilization/public/) | Desktop and mobile interface |
 | [civilization/test](civilization/test/) | Run `npm test` from `civilization/`. See the [browser checks](civilization/README.md#verification) for Playwright setup. |
 
-## Original Infinite AI Backroom
+---
 
-The original [Streamlit app](streamlit_backroom.py) and [log viewer](log_viewer.py) remain in the repository root. Follow the [Python and Ollama setup guide](STREAMLIT.md) to run them.
-
-Created by [guinacio](https://github.com/guinacio).
+Created by [guinacio](https://github.com/guinacio) · [Original app archive](https://github.com/guinacio/infinite-backrooms/tree/28b618bbec2693c99eecd7fb4e0e98501011ae2d)

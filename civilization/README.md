@@ -37,7 +37,7 @@ To mix providers, save each connection with the cast checkbox clear. Click a per
 
 Use this app on a trusted machine. It binds to 127.0.0.1, checks Host and POST origin, and has no account system. Tabs share the cast, provider sessions and controls. Do not expose the port. Remote providers receive prompts, memories and conversation context and may bill for them, including after you close the browser. Enter keys only in the key field. Disconnect clears a session. Environment keys remain available to the process. Custom connections and keys entered in the UI must be set again after a server restart.
 
-The server writes a rolling snapshot (300 lines and 100 room changes) to data/observatory.json and a full append-only record to data/transcript.jsonl. JSON export includes both, including personal instructions, visible thinking and impressions. Keep these files private. The previous experiment's world.json is left untouched. Use BACKROOMS_DATA to select a different directory and PORT to change the local port. Restart always pauses. The legacy Python application is still in the repository root.
+The server writes a rolling snapshot (300 lines and 100 room changes) to data/observatory.json and a full append-only record to data/transcript.jsonl. JSON export includes both, including personal instructions, visible thinking and impressions. Keep these files private. The previous experiment's world.json is left untouched. Use BACKROOMS_DATA to select a different directory and PORT to change the local port. Restart always pauses.
 
 ## Verification
 
