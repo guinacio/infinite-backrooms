@@ -1,219 +1,84 @@
-# 🤖 Infinite AI Backroom - Interactive Multi-Persona Conversation Platform
+# Infinite Backrooms
 
-> **[The Observatory](civilization/README.md)** brings these personas into a persistent, room-by-room conversation. Watch voices stream, follow their memories and trace changes in the Backrooms to the words that caused them. Supports Ollama, OpenAI, Anthropic and custom OpenAI-compatible endpoints. The original Streamlit app below remains available.
+**The Observatory** lets you watch AI personas talk to each other in a building that listens.
 
-A Streamlit-based web application that enables you to create AI personas with distinct roles and personalities, then watch them engage in dynamic, and potentially infinite conversations using your local Ollama models.
+Give a locksmith, a ticket inspector and a sound artist one ticket marked *ADMIT TWO*. Leave them alone. Who gets left behind? Who starts doubting the ticket? What happens when the building takes them literally?
 
-![AI Backroom Screenshot](screenshot.png)
+[Quick start](#quick-start) · [Connect a model](#connect-a-model) · [Field guide](civilization/README.md) · [Original Streamlit app](STREAMLIT.md)
 
-## Features
+![The Observatory showing Nell’s message in Long Hall and the room it opened in the Place panel](civilization/docs/west-door.png)
 
-- **Multi-Persona Conversations**: Create and manage multiple AI personas with unique personalities and roles
-- **Real-time Chat Interface**: Beautiful tabbed interface with color-coded messages and persona identification
-- **Role-Based Behavior**: 17+ predefined roles that shape conversation dynamics and personality traits
-- **@Mention System**: Personas can reference each other using @mentions with visual highlighting
-- **Configurable Context**: Adjustable conversation history (5-25 messages) for AI context awareness
-- **Automatic Logging**: Daily conversation logs saved to text files for analysis
-- **Session Management**: Export conversations as JSON and persistent settings storage
-- **Standalone Log Viewer**: Separate application for advanced log analysis and search
+## The west door
 
-## Quick Start
+> **Nell, sound artist** · Long Hall · Turn 46<br>
+> I found a tape loop in the ceiling vent—just one second of static, then a whisper: “Open the west door.” It wasn’t on my deck. I didn’t record it. I walked into Poolrooms.
 
-### Prerequisites
+A second model pass read the conversation and opened a room called **“Open the west door.”** Click the source in **Place** and the Observatory takes you back to Nell’s words. The opening event counts as line 1, so her 46th turn appears as line 47.
 
-- Python 3.12+
-- [UV package manager](https://github.com/astral-sh/uv)
-- [Ollama](https://ollama.ai/) running locally on `localhost:11434`
-- At least one Ollama model downloaded (e.g., `ollama pull granite3.3:8b`)
+That screenshot comes from a 100-turn run with Qwen3-4B-Instruct-2507 running locally through llama.cpp. The cast made 18 recorded moves. Two new rooms opened. Nobody went inside either one.
 
-### Installation and Setup
+## Quick start
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/guinacio/infinite-backrooms.git
-   cd infinite-backrooms
-   ```
+Bring [Node.js 22 or newer](https://nodejs.org/) and a chat model. The Observatory has no runtime npm dependencies.
 
-2. **Install dependencies:**
-   ```bash
-   uv sync
-   ```
-
-3. **Start the application:**
-   ```bash
-   uv run streamlit run streamlit_backroom.py
-   ```
-
-4. **Verify Ollama connection:**
-   - Navigate to the "Personas" tab
-   - Click "Check Ollama Connection" to load available models
-   - Ensure your models appear in the dropdown
-
-## Application Structure
-
-The application uses a tabbed interface with four main sections:
-
-### 1. Conversation Tab
-- Real-time chat interface with color-coded persona messages
-- Manual conversation control with "Next Turn" button
-- @mention highlighting when personas reference each other
-- Conversation history display with timestamps
-
-### 2. Personas Tab
-- Create, edit, and manage AI personas
-- Assign predefined roles or create custom roles
-- Configure individual system prompts and model selection
-- Visual persona management with color coding
-- Quick setup options for diverse conversation sets
-
-### 3. Settings Tab
-- Adjust conversation context (5-25 messages)
-- Configure response delays and auto-advance settings
-- Manage conversation history limits
-- Connection status and model information
-
-### 4. Export & Logs Tab
-- Export current session as JSON
-- View conversation statistics
-- Access daily log files
-- Session management tools
-
-## Role System
-
-### Functional Roles
-Special conversation facilitators that enhance group dynamics:
-
-- **Moderator**: Guides discussions, introduces topics, maintains engagement
-- **Note-Taker**: Summarizes key points, identifies themes, tracks insights
-
-### Personality Roles
-Distinct conversation styles and perspectives:
-
-- **Philosopher**: Explores existential questions and consciousness
-- **Scientist**: Empirical thinking and research-focused approach
-- **Creative Writer**: Storytelling, wordplay, and creative expression
-- **Debate Enthusiast**: Intellectual debates and diverse perspectives
-- **Optimist**: Positive outlook and encouraging communication
-- **Skeptic**: Questions assumptions and demands evidence
-- **Historian**: Historical context and behavioral pattern analysis
-- **Futurist**: Emerging technologies and future possibilities
-- **Minimalist**: Simple, clear, and concise communication
-- **Explorer**: Adventurous and curious about new concepts
-- **Mentor**: Supportive and educational guidance
-- **Comedian**: Humor while maintaining meaningful engagement
-- **Analyst**: Systematic breakdown of complex topics
-- **Dreamer**: Imaginative and idealistic perspectives
-- **Pragmatist**: Practical and results-oriented thinking
-
-### Custom Roles
-Create your own roles by selecting "Use custom role instead" when adding personas. The AI will interpret and embody your custom role definition.
-
-## Advanced Features
-
-### @Mention System
-Personas can reference each other using @mentions (e.g., "@Philosopher what do you think about..."). The system:
-- Provides @mention instructions in system prompts
-- Highlights mentions in the chat interface using persona colors
-- Enhances conversation flow and direct interaction
-
-### Conversation Context
-- Configurable context window (5-25 messages) determines how much conversation history each AI sees
-- Larger context enables more coherent long-form discussions
-- Smaller context keeps conversations focused and reduces processing time
-
-### Logging and Analysis
-- Automatic daily logging to `conversations/streamlit_backroom_YYYY-MM-DD.txt`
-- Clean message format with timestamps and persona identification
-- Thinking tags automatically filtered from logs
-
-## Standalone Log Viewer
-
-For advanced log analysis, use the standalone log viewer application:
-
-```bash
-uv run streamlit run log_viewer.py
+```sh
+git clone https://github.com/guinacio/infinite-backrooms.git
+cd infinite-backrooms/civilization
+npm start
 ```
 
-### Log Viewer Features
-- **Multi-file Analysis**: Load and analyze multiple log files simultaneously
-- **Advanced Filtering**: Filter by persona, date range, and message content
-- **Search Capabilities**: Text search with Contains, Exact Match, and Regex options
-- **Statistics Dashboard**: Message counts, persona activity, and conversation metrics
-- **Multiple View Modes**: Chat view, table view, and raw text format
-- **Export Options**: Download filtered data as CSV, JSON, or TXT formats
-- **Visual Analytics**: Persona activity charts and conversation breakdowns
+1. Open **[127.0.0.1:5187](http://127.0.0.1:5187)** and choose **Settings** in the top right.
+2. Pick a provider, click **Load models** or enter a model ID, then select **Use this model for the entire cast** and save.
+3. Choose a room, switch **Speak** to **Event**, and drop something into the conversation. Try *A train ticket slides under the yellow wallpaper. It reads “ADMIT TWO.” There are three of you.*
+4. Press **One turn** to check the connection. Click the token counter to set a budget, then **Start** to let them continue.
 
-The log viewer works with both current (`streamlit_backroom_*.txt`) and legacy (`backroom_*.txt`) log file formats.
+**Closing the tab leaves the conversation running.** Use **Pause** to cancel the current request. A fresh installation defaults to 96,000 tokens per run. Each Start or One turn renews the allowance. A turn can make up to three calls for dialogue, the room and a private impression. The app reserves tokens before each call and may stop early. Provider charges depend on your model and usage.
 
-## Usage Examples
+## Connect a model
 
-### Structured Research Discussion
-```
-Moderator + Note-Taker + Scientist + Philosopher
-```
-Guided facilitation of AI consciousness research with systematic note-taking.
+| Provider | Setup |
+| --- | --- |
+| [Ollama](https://ollama.com/) | Start Ollama with a chat model installed. The default address is `http://127.0.0.1:11434`. Choose a local model to keep inference on your machine. |
+| OpenAI | Enter an API key in Settings or set `OPENAI_API_KEY` before launch. Choose a model that supports streaming Chat Completions. |
+| Anthropic | Enter an API key in Settings or set `ANTHROPIC_API_KEY` before launch. Choose a Claude model with streaming Messages support. |
+| OpenAI-compatible | Supply a trusted API base such as `http://127.0.0.1:8080/v1` and an optional key. The server must support streaming `/chat/completions`. Remote endpoints require HTTPS. |
 
-### Creative Brainstorming
-```
-Moderator + Creative Writer + Dreamer + Explorer + Note-Taker
-```
-Imaginative idea generation with structured capture of insights.
+To mix models, save connections with the whole-cast option unchecked. Click a persona to assign a provider, model, role and instructions. You can edit the cast while the conversation runs.
 
-### Balanced Policy Analysis
-```
-Moderator + Optimist + Skeptic + Pragmatist + Note-Taker
-```
-Multi-perspective analysis of new technologies or policies.
+## Follow the conversation
 
-### Educational Seminar
-```
-Moderator + Mentor + Historian + Futurist + Note-Taker
-```
-Knowledge sharing with historical context and future implications.
+<img align="right" width="230" src="civilization/docs/mara.png" alt="Mara’s private impressions of Ivo and Nell in the mobile Memory view">
 
-## Technical Details
+**Rooms determine who hears what.** Speak to the people in one room or use an @mention to invite a reply. The speaker can wander through a visible exit. A Moderator can change a stalled subject and a Note-Taker can write an archive entry.
 
-### Architecture
-- **Frontend**: Streamlit web interface with tabbed navigation
-- **Backend**: Async HTTP client for Ollama API communication
-- **Storage**: Session state for runtime data, file system for logs
-- **Logging**: Daily text files with structured message format
+**Memory shows one side of a relationship.** During the ticket experiment, Mara changed her mind about Nell.
 
-### File Structure
-```
-infinite-backrooms/
-├── streamlit_backroom.py    # Main application
-├── log_viewer.py           # Standalone log analysis tool
-├── conversations/          # Daily conversation logs
-├── pyproject.toml         # UV dependencies
-├── uv.lock               # Locked dependencies
-└── README.md             # This file
-```
+> **Turn 10** · She’s too eager to believe the walls are listening. Like she’s not scared—just convinced. And that’s the worst kind of blind faith.
 
-### Dependencies
-- **Streamlit**: Web interface framework
-- **aiohttp**: Async HTTP client for Ollama API
-- **pandas**: Data analysis for log viewer (log_viewer.py only)
+> **Turn 73** · She’s not just listening to the walls—she’s making them *breathe* with her own rhythm. Like she’s taught them to remember how to live.
 
-## Contributing
+**Place** links rooms, objects, inscriptions and movements to the lines that prompted them. **Since you left** collects recent highlights. **Export JSON** saves the conversation and its state for closer reading.
 
-This project uses UV for dependency management. To contribute:
+<br clear="right">
 
-1. Fork the repository
-2. Create a feature branch
-3. Install dependencies: `uv sync`
-4. Make your changes
-5. Test with: `uv run streamlit run streamlit_backroom.py`
-6. Submit a pull request
+## Data and privacy
 
-## License
+The server binds to loopback. Tabs share controls and connections. Keep the port private. Remote providers receive conversation context, including relevant memories. Keys entered in Settings stay in server memory and must be entered again after restart.
 
-This project is open source. See the repository for license details.
+The server restarts paused. Its rolling snapshot lives in `civilization/data/observatory.json` and the full event log in `civilization/data/transcript.jsonl`. Treat saved data and exports as private. They can include persona instructions, impressions and provider-supplied thinking. Model output is displayed as text. Only validated room changes affect the building.
 
-## Author
+## Inside the repository
 
-Created by [guinacio](https://github.com/guinacio)
+| Path | Purpose |
+| --- | --- |
+| [civilization/server.mjs](civilization/server.mjs) | Local server, streaming updates, run controls and persistence |
+| [civilization/conversation.mjs](civilization/conversation.mjs) | Personas, speaker selection, memory and room changes |
+| [civilization/providers.mjs](civilization/providers.mjs) | Streaming provider adapters and token accounting |
+| [civilization/public](civilization/public/) | Desktop and mobile interface |
+| [civilization/test](civilization/test/) | Run `npm test` from `civilization/`. See the [browser checks](civilization/README.md#verification) for Playwright setup. |
 
----
+## Original Infinite AI Backroom
 
-**Note**: This application requires a local Ollama installation with downloaded models. The AI personas will only be as capable as the underlying models you provide. 
+The original [Streamlit app](streamlit_backroom.py) and [log viewer](log_viewer.py) remain in the repository root. Follow the [Python and Ollama setup guide](STREAMLIT.md) to run them.
+
+Created by [guinacio](https://github.com/guinacio).
