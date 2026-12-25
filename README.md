@@ -1,5 +1,7 @@
 # 🤖 Infinite AI Backroom - Interactive Multi-Persona Conversation Platform
 
+> **[The Observatory](civilization/README.md)** brings these personas into a persistent, room-by-room conversation. Watch voices stream, follow their memories and trace changes in the Backrooms to the words that caused them. Supports Ollama, OpenAI, Anthropic and custom OpenAI-compatible endpoints. The original Streamlit app below remains available.
+
 A Streamlit-based web application that enables you to create AI personas with distinct roles and personalities, then watch them engage in dynamic, and potentially infinite conversations using your local Ollama models.
 
 ![AI Backroom Screenshot](screenshot.png)

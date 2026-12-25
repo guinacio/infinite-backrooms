@@ -14,3 +14,7 @@ conversations/*.txt
 
 # CLI client
 backroom.py
+
+# Civilization v2 local state
+civilization/data/
+civilization/node_modules/

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>The Observatory · Infinite Backrooms</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="icon" href="/favicon.svg" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1><img src="/favicon.svg" alt="" />The Observatory</h1>
+      <span id="status"></span><button id="tokens" title="Token budget"></button
+      ><button id="step">One turn</button
+      ><button id="run" class="gold">Start</button
+      ><button id="settings" aria-label="Settings" title="Settings">
+        <svg
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          fill="none"
+          stroke-width="1.7"
+        >
+          <path d="M3 6h6m4 0h8M3 12h12m4 0h2M3 18h3m4 0h11" />
+          <circle cx="11" cy="6" r="2" />
+          <circle cx="17" cy="12" r="2" />
+          <circle cx="8" cy="18" r="2" />
+        </svg>
+      </button>
+    </header>
+    <div id="run-info" hidden></div>
+    <nav>
+      <button data-page="left">Rooms & cast</button
+      ><button data-page="center" class="active">Conversation</button
+      ><button data-page="right">Field notes</button>
+    </nav>
+    <main data-page="center">
+      <aside id="left">
+        <div class="section">
+          <h2>Rooms</h2>
+          <span id="roomCount"></span>
+        </div>
+        <div id="rooms"></div>
+        <div class="section">
+          <h2>Cast</h2>
+          <button id="add" aria-label="Add persona">＋ Add</button>
+        </div>
+        <div id="cast"></div>
+        <button id="presets">Quick-start casts <span>→</span></button>
+        <a href="/api/export" download>↓ &nbsp; Export JSON</a>
+      </aside>
+      <section id="center">
+        <div id="scene">
+          <small id="camera"></small>
+          <h3 id="roomName"></h3>
+          <div id="roomInfo"></div>
+        </div>
+        <div id="notice" hidden></div>
+        <button type="button" id="diagnostics" hidden></button>
+        <div id="feed" tabindex="0">
+          <div id="lines"></div>
+          <div id="draft"></div>
+        </div>
+        <button hidden id="latest">↓ Latest</button>
+        <form id="speak">
+          <select id="kind" aria-label="Message type">
+            <option value="say">Speak</option>
+            <option value="event">Event</option></select
+          ><textarea
+            id="message"
+            rows="1"
+            maxlength="2000"
+            required
+            aria-label="Message"
+          ></textarea
+          ><button class="gold" aria-label="Send">↑</button>
+        </form>
+      </section>
+      <aside id="right">
+        <div class="section">
+          <h2>Field notes</h2>
+          <span>◉</span>
+        </div>
+        <div id="tabs">
+          <button data-tab="place" class="active">Place</button
+          ><button data-tab="memory">Memory</button
+          ><button data-tab="archive">Archive</button>
+        </div>
+        <button id="catchup">Since you left <span>→</span></button>
+        <div id="notes"></div>
+      </aside>
+    </main>
+    <dialog id="modal">
+      <div class="dialogTitle">
+        <h3 id="title"></h3>
+        <button id="close" aria-label="Close">×</button>
+      </div>
+      <div id="fields"></div>
+      <p id="warning" role="alert"></p>
+    </dialog>
+    <div id="toast" hidden role="status"></div>
+  </body>
+</html>

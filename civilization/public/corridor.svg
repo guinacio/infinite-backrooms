@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 235" preserveAspectRatio="xMidYMid slice">
+<defs>
+<linearGradient id="light"><stop stop-color="#806b32"/><stop offset=".5" stop-color="#c9b352"/><stop offset="1" stop-color="#8b762e"/></linearGradient>
+<linearGradient id="wall" x2="0" y2="1"><stop stop-color="#c8ad42"/><stop offset=".58" stop-color="#a28b36"/><stop offset="1" stop-color="#544424"/></linearGradient>
+<linearGradient id="rug" x2="0" y2="1"><stop stop-color="#403921"/><stop offset="1" stop-color="#978150"/></linearGradient>
+<pattern id="paper" width="9" height="14" patternUnits="userSpaceOnUse"><path d="M0 7 4 0l5 7-5 7z" fill="none" stroke="#50370e" opacity=".29"/></pattern>
+<filter id="dust"><feTurbulence type="fractalNoise" baseFrequency=".55" numOctaves="3" stitchTiles="stitch"/></filter>
+<filter id="blur" x="-70%" y="-300%" width="250%" height="700%"><feGaussianBlur stdDeviation="10"/></filter>
+<g id="lamps"><path d="M490 6h158l-5 21H519zM563 59h69l-3 10h-55zM593 84h35l-2 5h-28zM608 97h18l-1 3h-14z"/></g>
+</defs>
+<path fill="#9b8f61" d="M0 0h920v235H0z"/>
+<path d="M0 33h920M0 73h920M0 91h920M0 102h920M622 112 70 0m552 112L335 0m287 112L485 0m137 112L650 0m-28 112L800 0m-178 112L1040 0" stroke="#50472e" stroke-width="2"/>
+<use href="#lamps" fill="#fff891" filter="url(#blur)"/><use href="#lamps" fill="#fffede"/>
+<path fill="url(#rug)" d="M0 132h920v103H0z"/>
+<path fill="#574721" d="M545 107h150v30H545z"/>
+<path fill="#211d13" d="M612 112h18v24h-18z"/>
+<path fill="url(#light)" d="M0 0h316l282 105v34L175 235H0z"/>
+<path fill="url(#paper)" d="M0 0h316l282 105v34L175 235H0z"/>
+<path fill="url(#wall)" d="M920 0H865L649 105v35l271 91z"/>
+<path fill="url(#paper)" d="M920 0H865L649 105v35l271 91z"/>
+<path fill="#3b3016" d="M699 82l44-22v107l-44-15zM535 82l37 14v50l-37 8z"/>
+<path fill="url(#light)" d="M700 81l19-9v85l-19-6zM552 88l20 8v50l-20 4z"/>
+<path fill="#241e12" d="M315 0l142 53v118L315 204zM859 2l-76 37v146l76 26z"/>
+<path fill="url(#wall)" d="M426 40l31 13v118l-31 7zM809 26l-26 13v146l26 9z"/>
+<path fill="#53431f" d="M316 203l141-34v6l-141 36zM859 213l-76-25v-6l76 25z"/>
+<path fill="url(#light)" d="M0 0h381v235H0zM920 0h-76v235h76z"/>
+<path fill="url(#paper)" d="M0 0h381v235H0zM920 0h-76v235h76z"/>
+<rect width="100%" height="100%" filter="url(#dust)" opacity=".27" style="mix-blend-mode:overlay"/>
+</svg>
