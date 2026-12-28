@@ -18,6 +18,7 @@ const labels = {
   object: "Object appeared",
   open: "Room opened",
   close: "Door closed",
+  reopen: "Door reopened",
   wander: "Footsteps",
 };
 const fmt = (n) => n.toLocaleString("en-US");
@@ -308,7 +309,11 @@ function notes() {
             '<div class="note"><span class="eyebrow">' +
             (c.echo ? "Echo on the wall" : labels[c.kind]) +
             "</span><p>" +
-            esc(c.text) +
+            esc(
+              c.destination === room && ["close", "reopen"].includes(c.kind)
+                ? s.rooms.find((r) => r.id === c.room)?.name
+                : c.text,
+            ) +
             "</p><blockquote>" +
             esc(c.quote) +
             '</blockquote><button class="link" data-jump="' +

@@ -86,6 +86,7 @@ export function fresh() {
       ["lobby", "hall"],
       ["hall", "pool"],
     ],
+    sealed: [],
     cast: [],
     lines: [],
     changes: [],
@@ -468,18 +469,57 @@ export function reflection(s, p, q) {
       " now. Be specific. You can disagree, change your mind, recall a joke or hold a grudge. No preface.",
   ];
 }
+// Older snapshots only recorded closures in the rolling Place history.
+// Never assume that two disconnected rooms once shared a door.
+function sealedDoors(s) {
+  return (s.sealed ??= s.changes
+    .filter(
+      (c) =>
+        c.kind === "close" &&
+        c.destination &&
+        !s.doors.some(
+          (pair) => pair.includes(c.room) && pair.includes(c.destination),
+        ),
+    )
+    .map((c) => ({ ends: [c.room, c.destination], after: c.cause })));
+}
+
+function sealedExits(s, room) {
+  return sealedDoors(s)
+    .filter((d) => d.ends.includes(room))
+    .map((d) => ({
+      door: d,
+      target: s.rooms.find((r) => r.id !== room && d.ends.includes(r.id)),
+    }))
+    .filter((x) => x.target);
+}
+
 export function placePrompt(s, room) {
+  const sealed = sealedExits(s, room);
   const previous = s.changes.filter((c) => c.room === room).slice(-3);
   const wall = previous.some((c) => c.kind === "wall")
     ? "No writing this time."
     : "Or wall for an exact continuous quote copied character for character from one line.";
   return [
     "You are the uncanny architecture of the Backrooms. Read the dialogue for an implied destination, an impossible object, or a running joke. If something resonates, reply with one line: kind | source line number | text. Use open to turn a place, memory or longing into a new room (short name), object to give a metaphor physical form, or close to seal an existing exit. " +
+      (sealed.length
+        ? "Use reopen with an exact sealed exit name if a line since closure suggests a way back. "
+        : "") +
       wall +
       " Prefer a surprise that invites exploration. Use none if nothing fits. No explanation.",
     "Recent changes: " +
       previous.map((c) => c.kind + " " + c.text).join(", ") +
       "\n" +
+      (sealed.length
+        ? "Sealed exits: " +
+          sealed
+            .map(
+              ({ target, door }) =>
+                target.name + " (after line " + door.after + ")",
+            )
+            .join(", ") +
+          "\n"
+        : "") +
       "Exits: " +
       neighbors(s, room)
         .map((r) => r.name)
@@ -494,7 +534,7 @@ export function placePrompt(s, room) {
 }
 export function applyPlace(s, room, result) {
   const match =
-    /^(wall|object|open|close|wander)\s*\|\s*(?:line +)?#?(\d+)\s*\|\s*([^|\r\n]{1,100})$/i.exec(
+    /^(wall|object|open|close|reopen|wander)\s*\|\s*(?:line +)?#?(\d+)\s*\|\s*([^|\r\n]{1,100})$/i.exec(
       result.trim(),
     );
   if (!match) return;
@@ -514,7 +554,7 @@ export function applyPlace(s, room, result) {
         (c.kind === kind &&
           c.room === room &&
           c.text === text &&
-          kind !== "wander"),
+          !["wander", "close", "reopen"].includes(kind)),
     )
   )
     return;
@@ -531,6 +571,8 @@ export function applyPlace(s, room, result) {
   const exit = neighbors(s, room).find(
     (r) => r.name.toLowerCase() === text.toLowerCase(),
   );
+  // A departure can bypass the reader and evict the oldest legacy change.
+  const sealed = sealedDoors(s);
   let destination;
   if (kind === "open") {
     if (
@@ -544,10 +586,21 @@ export function applyPlace(s, room, result) {
     s.doors.push([room, destination]);
   } else if (kind === "close") {
     if (!exit) return;
+    sealed.push({ ends: [room, exit.id], after: s.seq });
     s.doors = s.doors.filter(
       (pair) => !(pair.includes(room) && pair.includes(exit.id)),
     );
     destination = exit.id;
+  } else if (kind === "reopen") {
+    if (exit) return;
+    const match = sealedExits(s, room).find(
+      ({ target }) => target.name.toLowerCase() === text.toLowerCase(),
+    );
+    if (!match || line.id <= match.door.after) return;
+    destination = match.target.id;
+    text = match.target.name;
+    s.sealed = sealed.filter((d) => d !== match.door);
+    s.doors.push([room, destination]);
   } else if (kind === "wander") {
     const p = s.cast.find(
       (q) => q.id === line.author && q.room === room && q.enabled,
