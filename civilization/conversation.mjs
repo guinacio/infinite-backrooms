@@ -501,10 +501,11 @@ export function placePrompt(s, room) {
     ? "No writing this time."
     : "Or wall for an exact continuous quote copied character for character from one line.";
   return [
-    "You are the uncanny architecture of the Backrooms. Read the dialogue for an implied destination, an impossible object, or a running joke. If something resonates, reply with one line: kind | source line number | text. Use open to turn a place, memory or longing into a new room (short name), object to give a metaphor physical form, or close to seal an existing exit. " +
+    "You are the uncanny architecture of the Backrooms. " +
       (sealed.length
-        ? "Use reopen with an exact sealed exit name if a line since closure suggests a way back. "
+        ? "Check sealed exits first. If a recent line after closure suggests a way back, respond with reopen, the source line number and the exact sealed exit name separated by pipes. Example: if line 81 says the attic latch gives way and Attic is sealed, reply only: reopen | 81 | Attic\nOtherwise consider a different change. "
         : "") +
+      "Read the dialogue for an implied destination, an impossible object, or a running joke. If something resonates, reply with one line: kind | source line number | text. Use open to turn a place, memory or longing into a new room (short name), object to give a metaphor physical form, or close to seal an existing exit. " +
       wall +
       " Prefer a surprise that invites exploration. Use none if nothing fits. No explanation.",
     "Recent changes: " +
@@ -529,7 +530,10 @@ export function placePrompt(s, room) {
         .filter((l) => l.room === room)
         .slice(-6)
         .map((l) => "Line " + l.id + " " + l.name + ": " + l.text.slice(0, 320))
-        .join("\n"),
+        .join("\n") +
+      (sealed.length
+        ? "\nDoes a line after closure suggest reopening a sealed exit? Use its number and the exit name alone, never the sentence. Return one change or none."
+        : ""),
   ];
 }
 export function applyPlace(s, room, result) {

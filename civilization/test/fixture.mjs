@@ -35,7 +35,10 @@ export async function fixture(mode, delay = 10) {
       res.on("close", () => ctl.cancelled++);
       return;
     }
-    const id = prompt.split("\n").at(-1).split(" ")[1];
+    const id = prompt
+      .split("\n")
+      .findLast((row) => row.startsWith("Line "))
+      ?.split(" ")[1];
     const text = system.includes("architecture of the Backrooms")
       ? (ctl.placeReply?.(id) ?? "object | " + id + " | Echo " + id)
       : prompt.includes("private first-person")
